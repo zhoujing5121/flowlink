@@ -1,15 +1,18 @@
 /**
- * FlowLink 主进程。
+ * FlowLink 主进程（装配层）。
  *
  * 职责：
- * 1. 创建 BrowserWindow（加载 renderer/index.html，挂 preload）
- * 2. 创建 WebContentsView 作为内嵌浏览器，按渲染进程上报的 #browserFrames 矩形定位
- * 3. 以 --remote-debugging-port=0 启动，EngineBridge 通过 CDP 附着 Playwright 到内嵌浏览器
- * 4. IPC：任务 CRUD、录制启停（recordOnPage）、回放（playOnPage）、导航、视图定位
+ * 1. 以 --remote-debugging-port=0 启动，EngineBridge 通过 CDP 附着 Playwright 到内嵌浏览器
+ * 2. 装配窗口（shell）、内嵌浏览器（browser）、录制/回放会话与各域 IPC handler
+ * 3. 持有录制/回放会话状态与 Flow 持久化；页面执行与数据持久化由引擎负责
  *
+ * shell/startup-env 必须是第一条 import：其模块加载期副作用（CDP 开关、
+ * 日志环境）先于其他模块体与 worker 创建生效。
  * esbuild 直接打包本地 TS 源码；capture.js 作为 engine 下的静态资源随包分发。
  */
-import { app, BrowserWindow, ipcMain, session, WebContentsView } from 'electron'
+import './shell/startup-env.js'
+import { app, ipcMain, session } from 'electron'
+import { EVENTS, INVOKE_CHANNELS } from './ipc/channels.js'
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +20,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 import { TaskStore, type RecordingMeta, type TaskProfilePatch } from './tasks/task-store.js'
 import { EngineBridge } from './browser/engine-bridge.js'
+import { createBrowserTabs, type BrowserTabs } from './browser/browser-tabs.js'
+import { createRecordingCoordinator } from './recording/recording-coordinator.js'
+import { createMainWindow, getMainWindow, loadAndShow, openDevToolsIfConfigured, waitForCdpPort } from './shell/main-window.js'
 import { disposePiWorker, getGenerationSkills, getPromptTemplates, getPiProxyOptions, getTakeoverModelConfig, piStatus, prewarmPi, runPiPrompt } from './ai/pi-agent.js'
 import { aiTakeoverInProgress, abortAiTakeover, startAiTakeover, type GateEvaluation, type TakeoverEvidence, type TakeoverEvidenceNode, type TakeoverEvidencePage } from './ai/ai-takeover.js'
 import { perf, perfSinceAppStart } from './infra/perf.js'
@@ -37,19 +43,11 @@ import {
 } from '../engine/reference/src/index.js'
 import { loadFlow, parseFlow, saveFlow, makeId, VariableSchema, type Assertion, type Candidate, type ElementRef } from '../engine/schema/src/index.js'
 import { attachRrwebPage, recordRrwebActivation, startRrwebRecording, stopRrwebRecording, type RrwebPageSeed } from './rrweb/rrweb-capture.js'
-import { appLog, appLogFields, startupLogFileName } from './infra/app-logger.js'
+import { appLog, appLogFields } from './infra/app-logger.js'
 import type { Flow, Step } from '../engine/schema/src/index.js'
 import type { Page } from 'playwright-core'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-
-/* 应用公共日志：与录制数据同主目录（userData/flowlink/logs/flowlink-<启动时间戳>.log），
- * 每次启动生成新文件，旧文件保留。在模块加载即设置（早于 whenReady 与任何 worker 创建），
- * 启动 perf 计时也能落盘；完整路径经 FLOWLINK_LOG_FILE 传递，worker 线程创建时
- * 继承该环境变量，与主进程写同一个文件。 */
-process.env.FLOWLINK_LOG_DIR = join(app.getPath('userData'), 'flowlink', 'logs')
-process.env.FLOWLINK_LOG_FILE = join(process.env.FLOWLINK_LOG_DIR, startupLogFileName())
-appLog('info', 'app', appLogFields({ logFile: process.env.FLOWLINK_LOG_FILE, configDir: join(app.getAppPath(), 'config') }))
 
 /** 生成结果结构摘要（日志诊断用）：steps=N 只是顶层数组长度，业务分组是嵌套的 kind:'group' 步骤。 */
 type StructureStep = { kind?: string; label?: string; steps?: StructureStep[] }
@@ -81,110 +79,107 @@ process.env.DO_NOT_TRACK ||= '1'
  * 能通过受限的 IPC 桥请求操作，页面执行与数据持久化仍由主进程和引擎负责。
  * 录制与回放同一时刻各自只允许一个会话；下方 Promise 与控制器用于串联
  * Stop、重启和应用退出，确保这些入口最终汇合到一致的清理流程。
+ * 浏览器视图状态（browserView/browserViews/bounds/可见性）自 3.3 起归
+ * browser/browser-tabs.ts 所有，本模块经 tabs 访问器读写。
  */
-let mainWindow: BrowserWindow
-let browserView: WebContentsView
-const browserViews = new Map<string, WebContentsView>()
-const browserBounds = { x: 0, y: 0, width: 1, height: 1 }
-let browserBoundsTimer: ReturnType<typeof setTimeout> | null = null
-let activeBrowserTabId = 'browser'
-let browserSurfaceVisible = false
 let taskStore: TaskStore
 let engine: EngineBridge
 let artifactsRoot = ''
 let flowsRoot = ''
 
-/* ---------------- 录制会话状态 ---------------- */
-let recController: AbortController | null = null
-let recStartPromise: Promise<{ ok: boolean; reason?: string }> | null = null
-let recStopPromise: Promise<RecordingStopResult> | null = null
-let recPromise: Promise<RecordResult> | null = null
-let recStopRequested = false
-let recTaskCode = ''
-let recOutPath = ''
-/* rrweb 录制根目录（recording-<ts>，沿用 captureDir 清理守卫）与 poster 单次截图 */
-let recordingCaptureRoot = ''
-let recordingPosterTimer: ReturnType<typeof setTimeout> | null = null
-let recordingPosterFile = ''
-let recordingAdditionalPages: Page[] = []
-let recordingTabIds: string[] = []
-const recordingTabSnapshots = new Map<string, { url: string; title: string }>()
-let recordingHostEvents: HostCaptureEvent[] = []
+/**
+ * 录制会话协调器（状态与函数体自 3.4 起归 recording/recording-coordinator.ts）。
+ * 先于 tabs 创建：tabs 的 hooks 经 late-binding getter 引用本协调器。
+ */
+const recording = createRecordingCoordinator({
+	getTabs: () => tabs,
+	getEngine: () => engine,
+	getWindow: () => getMainWindow()!,
+	getTaskStore: () => taskStore,
+	getPaths: () => ({ artifactsRoot, flowsRoot }),
+})
+
+/**
+ * 内嵌浏览器协调器：函数体从本文件原样搬迁（对录制/回放的读写改为 hooks）。
+ * 录制侧响应由 recording.tabsHooks 提供；回放门（isPlaying/isSessionActive）
+ * 留在本文件（playPromise 属回放域，3.5 归 PlaybackCoordinator）。
+ */
+let tabs: BrowserTabs = createBrowserTabs({
+	getWindow: () => getMainWindow()!,
+	getEngine: () => engine,
+	recording: {
+		...recording.tabsHooks,
+		isPlaying: () => Boolean(playPromise),
+		isSessionActive: () => Boolean(recording.isMainLoopActive() || playPromise),
+	},
+	waitForIdleSessions: async () => {
+		await recording.whenIdle()
+		if (playPromise) await playPromise.catch(() => undefined)
+	},
+})
+
+const pendingUserOperationWaits = new Map<string, () => void>()
 
 /* ---------------- 回放会话状态 ---------------- */
 let playPromise: Promise<RunResult> | null = null
 let playAbortController: AbortController | null = null
-const pendingUserOperationWaits = new Map<string, () => void>()
 
 /* ================================================================ */
 /* 启动                                                              */
 /* ================================================================ */
 
-/** 生成便于用户识别的每日名称；Flow 持久化 ID 仍负责保证唯一性。 */
-function generatedRecordingName(): string {
-	const now = new Date()
-	const mm = String(now.getMonth() + 1).padStart(2, '0')
-	const dd = String(now.getDate()).padStart(2, '0')
-	const hh = String(now.getHours()).padStart(2, '0')
-	const min = String(now.getMinutes()).padStart(2, '0')
-	return `RECORD-${mm}${dd}-${hh}${min}`
-}
+app.whenReady().then(async () => {
+	perfSinceAppStart('startup:whenReady')
+	// 先创建持久化目录，再注册可能写入这些目录的操作；随后等待 Electron
+	// 分配并写入随机 CDP 端口，以便引擎桥接建立连接。
+	const userData = app.getPath('userData')
+	artifactsRoot = join(userData, 'flowlink', 'artifacts')
+	flowsRoot = join(userData, 'flowlink', 'flows')
+	await mkdir(artifactsRoot, { recursive: true })
+	await mkdir(flowsRoot, { recursive: true })
 
-function isEmptyRecordingError(error: unknown): boolean {
-	return (
-		error instanceof EmptyRecordingError ||
-		(error instanceof Error && error.name === 'EmptyRecordingError')
-	)
-}
+	taskStore = new TaskStore(join(userData, 'flowlink', 'tasks.json'))
 
-/** 将主动取消与启动失败区分开，避免把正常取消作为错误上报。 */
-class RecordingStartCancelledError extends Error {
-	constructor() {
-		super('录制启动已取消')
-		this.name = 'RecordingStartCancelledError'
+	registerIpc()
+	await createWindow()
+
+	/* CDP 端口就绪后再建 EngineBridge（避免 pageFor 时端口还没写出来） */
+	try {
+		await waitForCdpPort(userData)
+		engine = new EngineBridge(userData)
+		// 预热 CDP 附着与页面标记发现：后台进行，失败绝不阻塞或搞挂启动；
+		// recording:start 的「引擎未就绪」守卫保持不变。
+		void engine.pageFor(tabs.getActiveTabId(), tabs.getActiveView().webContents).catch(() => {})
+	} catch (err) {
+		console.error('[flowlink] EngineBridge 初始化失败：', (err as Error).message)
 	}
+
+})
+
+app.on('window-all-closed', () => {
+	recording.abortActive()
+	app.quit()
+})
+
+app.on('before-quit', () => disposePiWorker())
+
+/* ================================================================ */
+/* 窗口 + 内嵌浏览器                                                  */
+/* ================================================================ */
+
+async function createWindow(): Promise<void> {
+	/* 窗口本体（shell/main-window）→ 内嵌浏览器 surface 与监听（browser/browser-tabs）
+	 * → 加载渲染层并显示 → 初始页面 → 开发工具：分段顺序与拆分前逐行一致。 */
+	const win = createMainWindow()
+	tabs.attachInitialSurface()
+	await loadAndShow(win)
+	tabs.loadInitialPage()
+	openDevToolsIfConfigured(win)
 }
 
-/** 让不可控的导航/CDP 等待响应 Stop；底层 Promise 的后续结果会被安全忽略。 */
-function withAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-	if (signal.aborted) return Promise.reject(new RecordingStartCancelledError())
-	return new Promise<T>((resolve, reject) => {
-		const cleanup = () => signal.removeEventListener('abort', onAbort)
-		const onAbort = () => {
-			cleanup()
-			reject(new RecordingStartCancelledError())
-		}
-		signal.addEventListener('abort', onAbort, { once: true })
-		promise.then(
-			(value) => {
-				cleanup()
-				resolve(value)
-			},
-			(error) => {
-				cleanup()
-				reject(error)
-			},
-		)
-	})
-}
-
-function resetRecordingState(): void {
-	recController = null
-	recPromise = null
-	recTaskCode = ''
-	recOutPath = ''
-	recordingCaptureRoot = ''
-	recordingPosterFile = ''
-	if (recordingPosterTimer) {
-		clearTimeout(recordingPosterTimer)
-		recordingPosterTimer = null
-	}
-	recordingAdditionalPages = []
-	recordingTabIds = []
-	recordingTabSnapshots.clear()
-	recordingHostEvents = []
-	recStopRequested = false
-}
+/* ================================================================ */
+/* IPC                                                              */
+/* ================================================================ */
 
 function managedDirectChild(root: string, targetPath: string, description: string): string {
 	const target = resolve(targetPath)
@@ -239,434 +234,6 @@ async function removeRecordingFiles(recording: RecordingMeta): Promise<void> {
 
 	for (const directory of directories) await rm(directory, { recursive: true, force: true })
 	for (const file of files) await rm(file, { force: true })
-}
-
-/** 启动被取消或没有记录到步骤时，清理本次会话产生的临时捕获文件。 */
-async function discardEmptyRecordingCapture(): Promise<void> {
-	await stopRrwebRecording().catch(() => undefined)
-	// 只删除本次会话生成的独立目录，不触碰其它录制。
-	if (recordingCaptureRoot) {
-		await rm(recordingCaptureRoot, { recursive: true, force: true }).catch(() => undefined)
-	}
-}
-
-function syncBrowserVisibility(): void {
-	// 只有当前活动标签页、界面已启用且布局尺寸有效时才显示原生视图。
-	// 是否正在加载不参与判断，避免页面导航时视图闪烁或错误显露。
-	for (const view of browserViews.values()) {
-		if (view.webContents.isDestroyed()) continue
-		const visible =
-			view === browserView &&
-			browserSurfaceVisible &&
-			browserBounds.width > 1 &&
-			browserBounds.height > 1
-		view.setVisible(visible)
-	}
-}
-
-function registerBrowserTab(tabId: string, view: WebContentsView): void {
-	// 每个原生标签页都单独转发状态事件，而非只监听启动时的活动页；
-	// 这样切换到后台标签页时，地址栏和加载状态也能保持同步。
-	browserViews.set(tabId, view)
-	if ((recStartPromise || recPromise) && !recordingTabIds.includes(tabId)) {
-		recordingTabIds.push(tabId)
-		recordingHostEvents.push({ action: 'tabCreated', ts: Date.now(), tabId, url: view.webContents.getURL(), title: view.webContents.getTitle() })
-	}
-	const forward = (url: string): void => {
-		if (recordingTabIds.includes(tabId)) recordingTabSnapshots.set(tabId, { url, title: view.webContents.getTitle() })
-		if (!mainWindow.isDestroyed())
-			mainWindow.webContents.send('browser:urlChanged', { url, tabId })
-	}
-	view.webContents.on('did-navigate', (_event, url) => forward(url))
-	view.webContents.on('did-navigate-in-page', (_event, url) => forward(url))
-	view.webContents.on('will-redirect', (_event, url, _isInPlace, isMainFrame) => {
-		if (isMainFrame && (recPromise || recStartPromise)) recordingHostEvents.push({ action: 'autoRedirect', ts: Date.now(), tabId, url, title: view.webContents.getTitle(), previousUrl: view.webContents.getURL() })
-	})
-	view.webContents.on('did-start-loading', () => {
-		if (!mainWindow.isDestroyed()) mainWindow.webContents.send('browser:loading', { loading: true, tabId })
-	})
-	view.webContents.on('did-stop-loading', () => {
-		if (!mainWindow.isDestroyed()) mainWindow.webContents.send('browser:loading', { loading: false, tabId })
-		syncBrowserVisibility()
-	})
-	view.webContents.setWindowOpenHandler(({ url }) => {
-		const tabId = `tab-${Date.now()}-${browserViews.size}`
-		const opened = createBrowserTab(tabId, url)
-		browserView.setVisible(false)
-		browserView = opened
-		activeBrowserTabId = tabId
-		mainWindow.webContents.send('browser:tabOpened', { tabId, url })
-		if ((recPromise || playPromise) && engine) {
-			void engine.pageFor(tabId, opened.webContents).then((page) => {
-				if (!recordingAdditionalPages.includes(page)) recordingAdditionalPages.push(page)
-				if (recPromise || recStartPromise) {
-					void attachRrwebPage({ page, tabId, label: recordingTabLabel(tabId) }).catch((err) => {
-						console.warn(`[flowlink] rrweb 挂接新标签页失败：`, (err as Error).message)
-					})
-				}
-			}).catch((err) => {
-				console.warn(`[flowlink] popup 标签页录制附着失败：`, (err as Error).message)
-			})
-		}
-		return { action: 'deny' }
-	})
-}
-
-function createBrowserTab(tabId: string, initialUrl = 'https://bosch.com.cn'): WebContentsView {
-	const view = new WebContentsView({ webPreferences: { sandbox: true } })
-	mainWindow.contentView.addChildView(view)
-	view.setBounds(browserBounds)
-	view.setVisible(false)
-	registerBrowserTab(tabId, view)
-	if (initialUrl) void view.webContents.loadURL(initialUrl).catch(() => {})
-	return view
-}
-
-/** 创建原生浏览器标签页并立即切到它（用于回放 openTab），不等待 Playwright 附着。 */
-function createNativeBrowserTab(tabId: string, url: string, activate: boolean): WebContentsView {
-	const previousView = browserView
-	const view = createBrowserTab(tabId, url || 'about:blank')
-	if (activate) {
-		previousView?.setVisible(false)
-		browserView = view
-		activeBrowserTabId = tabId
-		browserSurfaceVisible = true
-		ensureBrowserBounds()
-		syncBrowserVisibility()
-		if (!mainWindow.isDestroyed()) {
-			mainWindow.webContents.send('browser:tabOpened', { tabId, url, active: true })
-		}
-	}
-	return view
-}
-
-function normalizeHttpUrl(value: string): string {
-	const input = String(value || '').trim()
-	let normalized = input
-	if (!/^https?:\/\//i.test(normalized)) {
-		const usesLocalHttp = /^(localhost|127(?:\.\d{1,3}){3})(?::\d+)?(?:\/|$)/i.test(normalized)
-		normalized = `${usesLocalHttp ? 'http' : 'https'}://${normalized}`
-	}
-	let parsed: URL
-	try {
-		parsed = new URL(normalized)
-	} catch {
-		throw new Error('请输入有效的网址')
-	}
-	if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) {
-		throw new Error('只支持 http 或 https 网址')
-	}
-	return parsed.href
-}
-
-/** 模式切换前把内嵌浏览器还原到单一 start-URL 标签页；cookie/storage/cache 保留。
- * 每次打开（录制 / Test / 前缀回放 / 手动重启）都视为全新浏览器会话：关闭多余
- * 标签页并无条件重新加载起始 URL——同地址的旧页面是上一轮运行的脏状态（SPA
- * 状态已推进、DOM 已变化），不能作为起点。preservePage 的分组重录路径不经过
- * 本函数（前缀回放抵达的状态必须保留）。
- *
- * opts.navigate=false：不触发 loadURL——首个可执行步骤是 navigate 的流程把
- * 唯一导航交给执行器首步 goto，根除「Electron loadURL 与 CDP goto 双导航
- * 在途竞争 → 间歇 net::ERR_ABORTED」的竞态。其余调用保持默认导航，但改为
- * 有界等待加载完成（awaitLoadMs，默认 10s；超时不失败，执行器 startUrl
- * goto 自带 2 次重试兜底），不再 fire-and-forget 地与执行器竞争。 */
-async function resetBrowserTabs(
-	initialUrl: string,
-	opts?: { navigate?: boolean; awaitLoadMs?: number },
-): Promise<void> {
-	// 销毁旧页面前先等待正在进行的会话收尾，避免迟到的异步回调附着到
-	// 新标签页集合，或意外修改刚重建的浏览器状态。
-	// 销毁旧页面前先等待正在进行的会话收尾，避免迟到的异步回调附着到
-	// 新标签页集合，或意外修改刚重建的浏览器状态。
-	if (recStopPromise) await recStopPromise.catch(() => undefined)
-	if (playPromise) await playPromise.catch(() => undefined)
-
-	for (const [tabId, view] of browserViews) {
-		if (view === browserView) continue
-		mainWindow.contentView.removeChildView(view)
-		if (!view.webContents.isDestroyed()) view.webContents.close()
-		engine?.forget(tabId)
-	}
-	browserViews.clear()
-	recordingAdditionalPages = []
-	// 上面的销毁循环已逐个 forget；主标签页未被销毁，其缓存的 Playwright
-	// Page 在 loadURL 导航后依然有效（CDP target 不变），保留它让 Record 点击
-	// 时 pageFor 直接命中缓存。完整重置（browser:restart）单独调用 forgetAll。
-
-	activeBrowserTabId = 'browser'
-	if (!browserView || browserView.webContents.isDestroyed()) {
-		browserView = new WebContentsView({ webPreferences: { sandbox: true } })
-		browserViews.set(activeBrowserTabId, browserView)
-		mainWindow.contentView.addChildView(browserView)
-	} else {
-		browserViews.set(activeBrowserTabId, browserView)
-	}
-	browserView.setBounds(browserBounds)
-	browserView.setVisible(false)
-	browserSurfaceVisible = false
-	syncBrowserVisibility()
-
-	const startUrl = initialUrl || 'https://bosch.com.cn'
-	if (opts?.navigate === false) {
-		// 唯一导航由执行器首步 goto 完成（首步 navigate 的流程）；页面保持
-		// 现状（about:blank 或上一会话地址），视图反正对用户隐藏。
-		return
-	}
-	// 导航并等待完成（有界）：loadURL 的 promise 在 did-finish-load 时 resolve；
-	// 失败吞掉（网络抖动等），超时不视为错误——后续 startUrl goto 有重试兜底。
-	const load = browserView.webContents.loadURL(startUrl).catch(() => undefined)
-	const budgetMs = Math.max(0, opts?.awaitLoadMs ?? 10_000)
-	await Promise.race([load, new Promise((resolve) => setTimeout(resolve, budgetMs))])
-}
-
-/** Electron 回放专用开页工厂：禁止走 Playwright Target.createTarget。 */
-function createNativePlaybackPage(
-	activate: boolean,
-	log: (msg: string) => void = () => {},
-): (url?: string) => Promise<Page> {
-	return async (url?: string): Promise<Page> => {
-		// Electron 原生标签页是唯一事实来源；只有 CDP 能发现对应的
-		// WebContentsView 后，才把 Playwright Page 交给执行器继续回放。
-		const targetUrl = url && url !== 'about:blank' ? normalizeHttpUrl(url) : undefined
-		const tabId = `tab-${Date.now()}-${browserViews.size}`
-		const previousView = browserView
-		const previousTabId = activeBrowserTabId
-		log(`openPage: creating native tab ${tabId}${targetUrl ? ` for ${targetUrl}` : ''}`)
-		const view = createNativeBrowserTab(tabId, targetUrl || 'about:blank', activate)
-		try {
-			const page = await engine.pageFor(tabId, view.webContents)
-			log(`openPage: Playwright attached to ${tabId}`)
-			return page
-		} catch (err) {
-			log(`openPage: failed for ${tabId}: ${(err as Error).message}`)
-			browserViews.delete(tabId)
-			engine?.forget(tabId)
-			mainWindow.contentView.removeChildView(view)
-			if (!view.webContents.isDestroyed()) view.webContents.close()
-			if (browserView === view) {
-				browserView = previousView
-				activeBrowserTabId = previousTabId
-				syncBrowserVisibility()
-			}
-			throw err
-		}
-	}
-}
-
-/** 回放期间浏览器 surface 尚未上报有效 bounds 时，用主窗口内容区兜底，避免新标签页不可见。 */
-function ensureBrowserBounds(): void {
-	if (browserBounds.width > 1 && browserBounds.height > 1) return
-	if (mainWindow?.isDestroyed()) return
-	const content = mainWindow.getContentBounds()
-	browserBounds.x = 0
-	browserBounds.y = 0
-	browserBounds.width = Math.max(320, Math.round(content.width * 0.75))
-	browserBounds.height = Math.max(240, Math.round(content.height * 0.75))
-	for (const view of browserViews.values()) {
-		if (view.webContents.isDestroyed()) continue
-		view.setBounds(browserBounds)
-	}
-}
-
-/** rrweb manifest 与播放器标签按钮使用的标签页显示名（编号与录制时标签顺序一致）。 */
-function recordingTabLabel(tabId: string): string {
-	const index = recordingTabIds.indexOf(tabId)
-	const view = browserViews.get(tabId)
-	const url =
-		view && !view.webContents.isDestroyed()
-			? view.webContents.getURL()
-			: (recordingTabSnapshots.get(tabId)?.url || '')
-	const title =
-		view && !view.webContents.isDestroyed()
-			? view.webContents.getTitle()
-			: (recordingTabSnapshots.get(tabId)?.title || '')
-	const text = (title && title !== url ? title : url) || 'Tab'
-	return `Tab ${index >= 0 ? index + 1 : 1} · ${text}`.slice(0, 120)
-}
-
-/**
- * 录制开始后约 1.2s 单次截取 poster（Record 列表缩略图兼容旧格式）。
- * 单次 capturePage 不构成闪烁/点击丢失源（旧管线的问题是 800ms 周期轮询）。
- */
-function scheduleRecordingPoster(): void {
-	if (recordingPosterTimer) clearTimeout(recordingPosterTimer)
-	const root = recordingCaptureRoot
-	const tabId = activeBrowserTabId
-	recordingPosterTimer = setTimeout(() => {
-		recordingPosterTimer = null
-		const view = browserViews.get(tabId)
-		if (!root || root !== recordingCaptureRoot || !view || view.webContents.isDestroyed()) return
-		void view.webContents
-			.capturePage()
-			.then(async (image) => {
-				const png = image.toPNG()
-				if (!png.length) return
-				const posterDir = join(root, 'record')
-				await mkdir(posterDir, { recursive: true })
-				recordingPosterFile = join(posterDir, 'poster.png')
-				await writeFile(recordingPosterFile, png)
-			})
-			.catch(() => undefined)
-	}, 1200)
-}
-
-/** 有界轮询 Electron 异步生成的端口文件，超时后明确报告启动失败。 */
-async function waitForCdpPort(userDataDir: string): Promise<number> {
-	for (let attempt = 0; attempt < 80; attempt++) {
-		try {
-			const raw = await readFile(join(userDataDir, 'DevToolsActivePort'), 'utf8')
-			const port = Number(raw.split('\n')[0]?.trim())
-			if (Number.isInteger(port) && port > 0) return port
-		} catch {
-			/* 文件还没写出来 */
-		}
-		await sleep(100)
-	}
-	throw new Error('CDP 端口未就绪：DevToolsActivePort 文件在 8 秒内未出现')
-}
-
-app.whenReady().then(async () => {
-	perfSinceAppStart('startup:whenReady')
-	// 先创建持久化目录，再注册可能写入这些目录的操作；随后等待 Electron
-	// 分配并写入随机 CDP 端口，以便引擎桥接建立连接。
-	const userData = app.getPath('userData')
-	artifactsRoot = join(userData, 'flowlink', 'artifacts')
-	flowsRoot = join(userData, 'flowlink', 'flows')
-	await mkdir(artifactsRoot, { recursive: true })
-	await mkdir(flowsRoot, { recursive: true })
-
-	taskStore = new TaskStore(join(userData, 'flowlink', 'tasks.json'))
-
-	registerIpc()
-	await createWindow()
-
-	/* CDP 端口就绪后再建 EngineBridge（避免 pageFor 时端口还没写出来） */
-	try {
-		await waitForCdpPort(userData)
-		engine = new EngineBridge(userData)
-		// 预热 CDP 附着与页面标记发现：后台进行，失败绝不阻塞或搞挂启动；
-		// recording:start 的「引擎未就绪」守卫保持不变。
-		void engine.pageFor(activeBrowserTabId, browserView.webContents).catch(() => {})
-	} catch (err) {
-		console.error('[flowlink] EngineBridge 初始化失败：', (err as Error).message)
-	}
-
-})
-
-app.on('window-all-closed', () => {
-	if (recController) recController.abort()
-	app.quit()
-})
-
-app.on('before-quit', () => disposePiWorker())
-
-/* ================================================================ */
-/* 窗口 + 内嵌浏览器                                                  */
-/* ================================================================ */
-
-async function createWindow(): Promise<void> {
-	mainWindow = new BrowserWindow({
-		width: 1440,
-		height: 900,
-		minWidth: 1100,
-		minHeight: 700,
-		show: false,
-		title: 'FlowLink',
-		icon: join(app.getAppPath(), 'resources', 'icon.ico'),
-		autoHideMenuBar: true,
-		webPreferences: {
-			preload: join(app.getAppPath(), 'dist', 'preload.cjs'),
-			contextIsolation: true,
-			nodeIntegration: false,
-			sandbox: false,
-		},
-	})
-
-	/* 浏览器直接嵌入主窗口内容区，不另建操作系统级子窗口。 */
-	browserView = new WebContentsView({
-		webPreferences: { sandbox: true },
-	})
-	browserViews.set(activeBrowserTabId, browserView)
-	mainWindow.contentView.addChildView(browserView)
-	browserView.setBounds({ x: 0, y: 0, width: 1, height: 1 })
-	browserView.setVisible(false)
-
-	/* URL 变化转发给渲染进程（地址栏同步） */
-	const fwd = (url: string): void => {
-		if (!mainWindow.isDestroyed()) mainWindow.webContents.send('browser:urlChanged', { url, tabId: activeBrowserTabId })
-	}
-	browserView.webContents.on('did-navigate', (_e, url: string) => fwd(url))
-	browserView.webContents.on('did-navigate-in-page', (_e, url: string) => fwd(url))
-	browserView.webContents.on('will-redirect', (_event, url, _isInPlace, isMainFrame) => {
-		if (isMainFrame && (recPromise || recStartPromise)) recordingHostEvents.push({ action: 'autoRedirect', ts: Date.now(), tabId: activeBrowserTabId, url, title: browserView.webContents.getTitle(), previousUrl: browserView.webContents.getURL() })
-	})
-	browserView.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-		if (!isMainFrame || errorCode === -3) return
-		if (!mainWindow.isDestroyed()) {
-			mainWindow.webContents.send('browser:error', { errorCode, errorDescription, url: validatedURL })
-		}
-	})
-	browserView.webContents.on('did-start-loading', () => {
-		if (!mainWindow.isDestroyed()) mainWindow.webContents.send('browser:loading', { loading: true })
-	})
-	browserView.webContents.on('did-stop-loading', () => {
-		if (!mainWindow.isDestroyed()) mainWindow.webContents.send('browser:loading', { loading: false })
-		syncBrowserVisibility()
-	})
-
-	/* 外链点击在内嵌浏览器里打开，不另起窗口 */
-	browserView.webContents.setWindowOpenHandler(({ url }) => {
-		const tabId = `tab-${Date.now()}-${browserViews.size}`
-		const opened = createBrowserTab(tabId, url)
-		browserView.setVisible(false)
-		browserView = opened
-		activeBrowserTabId = tabId
-		mainWindow.webContents.send('browser:tabOpened', { tabId, url })
-		if ((recPromise || playPromise) && engine) {
-			void engine.pageFor(tabId, opened.webContents).then((page) => {
-				if (!recordingAdditionalPages.includes(page)) recordingAdditionalPages.push(page)
-				if (recPromise || recStartPromise) {
-					void attachRrwebPage({ page, tabId, label: recordingTabLabel(tabId) }).catch((err) => {
-						console.warn(`[flowlink] rrweb 挂接新标签页失败：`, (err as Error).message)
-					})
-				}
-			}).catch((err) => {
-				console.warn(`[flowlink] popup 标签页录制附着失败：`, (err as Error).message)
-			})
-		}
-		return { action: 'deny' }
-	})
-
-	await mainWindow.loadFile(join(app.getAppPath(), 'renderer', 'index.html'))
-	perfSinceAppStart('startup:loadFile-done')
-	mainWindow.show()
-	perfSinceAppStart('startup:shown')
-	// 窗口出现后约 1.5s 的空闲里预热 Pi（SDK 导入 + 运行时缓存）；
-	// AI 面板打开时渲染层也会经 pi:prewarm 触发，先到先得，重复调用是无害空转。
-	setTimeout(() => void prewarmPi().catch(() => {}), 1500)
-
-	// Don't make the first browser page's network response block the app window.
-	try {
-		void browserView.webContents.loadURL('https://bosch.com.cn').catch((err) => {
-			console.error('[flowlink] 初始页面加载失败：', (err as Error).message)
-		})
-	} catch (err) {
-		console.error('[flowlink] 初始页面加载失败：', (err as Error).message)
-	}
-
-	if (process.argv.includes('--dev') || process.env.NODE_ENV === 'development') {
-		mainWindow.webContents.openDevTools({ mode: 'detach' })
-	}
-}
-
-/* ================================================================ */
-/* IPC                                                              */
-/* ================================================================ */
-
-interface RecordingStopResult {
-	recording: RecordingMeta | null
-	reason?: string
-	error?: string
 }
 
 /** 把（已通过 schema 校验的）细化 Flow 保存为一条全新的 isRefined 录制；永不覆盖已有录制。 */
@@ -809,118 +376,11 @@ async function persistFlowUpdate(
 	return updated
 }
 
-/** 所有 Stop/Test reset 共用同一份收尾，避免并发删除、重复保存或旧会话复活。 */
-async function stopRecordingSession(options: { discard?: boolean } = {}): Promise<RecordingStopResult> {
-	// 并发 Stop 请求共享同一个收尾 Promise，避免重复保存或删除同一份 Flow；
-	// 创建该 Promise 的调用负责最终重置会话状态。
-	if (recStopPromise) return recStopPromise
-	const stopping = (async (): Promise<RecordingStopResult> => {
-		// 先标记 Stop 并打断启动流程：导航或 CDP 附着未必能主动取消，
-		// 但包装层会让本次等待立即返回，避免用户被启动阶段卡住。
-		recStopRequested = true
-		const starting = recStartPromise
-		if (starting && !recPromise && !browserView.webContents.isDestroyed()) {
-			browserView.webContents.stop()
-		}
-		recController?.abort()
-		if (starting) await starting.catch(() => undefined)
-		if (!recPromise) {
-			// 尚未进入 recorder 主循环时没有 Flow 可保存，只需清理临时采集目录。
-			await discardEmptyRecordingCapture()
-			resetRecordingState()
-			return { recording: null, reason: 'empty' }
-		}
-
-		try {
-			// 等待 recorder 冲刷最后一批事件并完成 Flow 写入后，再决定保留或丢弃。
-			const result = await recPromise
-			if (options.discard) {
-				// 浏览器重置等场景要求彻底放弃本次录制，Flow 与对应产物一起清理。
-				await discardEmptyRecordingCapture()
-				await rm(recOutPath, { force: true }).catch(() => undefined)
-				await rm(result.artifactsDir, { recursive: true, force: true }).catch(() => undefined)
-				return { recording: null, reason: 'empty' }
-			}
-			const captureTabs: CaptureTab[] = recordingTabIds.map((tabId, pageIndex) => {
-				const view = browserViews.get(tabId)
-				const url = view && !view.webContents.isDestroyed() ? view.webContents.getURL() : (recordingTabSnapshots.get(tabId)?.url || '')
-				const title = view && !view.webContents.isDestroyed() ? view.webContents.getTitle() : (recordingTabSnapshots.get(tabId)?.title || '')
-				const system = resolveSystem(url)
-				return { tabId, pageIndex, url, title, active: tabId === activeBrowserTabId, systemId: system.systemId, systemName: system.systemName }
-			})
-			await writeFlowForgeArchive(result.rawPath, result.flow, captureTabs, result.artifactsDir, recordingHostEvents).catch((error) => {
-				console.warn('[flowlink] FlowForge evidence archive could not be written:', (error as Error).message)
-			})
-			// poster 单次截图到此为止；rrweb 收尾（页面停录 + 事件流 flush + 终版 manifest）。
-			if (recordingPosterTimer) {
-				clearTimeout(recordingPosterTimer)
-				recordingPosterTimer = null
-			}
-			const rrweb = await stopRrwebRecording().catch(() => ({
-				dir: '',
-				tabCount: 0,
-				eventCount: 0,
-			}))
-			let stepScreenshots: string[] = []
-			try {
-				// 录制步骤截图由 recorder 写入；读取失败不影响 Flow 保存，
-				// 因为截图仅作为可选的 UI 预览资料。
-				const screenshotDir = join(result.artifactsDir, 'record', 'screenshots')
-				stepScreenshots = (await readdir(screenshotDir))
-					.filter((name) => /^step-\d+\.png$/i.test(name))
-					.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-					.map((name) => join(screenshotDir, name))
-			} catch {}
-			const recording: RecordingMeta = {
-				id: result.flow.id,
-				name: generatedRecordingName(),
-				flowFile: recOutPath,
-				artifactsDir: result.artifactsDir,
-				captureDir: recordingCaptureRoot || undefined,
-				rrwebDir: rrweb.dir || undefined,
-				createdAt: result.flow.createdAt,
-				steps: result.flow.steps.length,
-				posterFile: recordingPosterFile,
-				// 旧字段保留兼容旧数据；新录制不再产出 PNG 帧序列
-				frames: [],
-				stepScreenshots,
-			}
-			await taskStore.addRecording(recTaskCode, recording)
-			// REFINED 只来自用户在 AI 面板主动 Refine（第三轮决策：停止录屏
-			// 不再自动生成细化孪生；autoRefine 设置与 ai:autoRefine 事件已移除）。
-			// 先持久化元数据再发送完成事件，确保 UI 收到通知后能立即重新加载。
-			if (!mainWindow.isDestroyed())
-				mainWindow.webContents.send('recording:done', { recording })
-			return { recording }
-		} catch (err) {
-			if (isEmptyRecordingError(err)) {
-				// 空录制是正常取消结果，不生成元数据，也不作为错误通知 UI。
-				await discardEmptyRecordingCapture()
-				return { recording: null, reason: 'empty' }
-			}
-			await stopRrwebRecording().catch(() => undefined)
-			const message = (err as Error).message
-			if (!mainWindow.isDestroyed())
-				mainWindow.webContents.send('recording:error', { message })
-			return { recording: null, error: message }
-		} finally {
-			// 所有成功、取消和失败路径都释放会话状态，避免旧 Promise 阻止下次录制。
-			resetRecordingState()
-		}
-	})()
-	recStopPromise = stopping
-	try {
-		return await stopping
-	} finally {
-		recStopPromise = null
-	}
-}
-
 async function attachPlaybackPages(): Promise<Page[]> {
 	// 按原生标签页 Map 的顺序提供初始页面；回放期间新建的标签页则由
 	// EngineBridge 与 openPage 回调另外建立映射。
 	const seedPages: Page[] = []
-	for (const [tabId, view] of browserViews) {
+	for (const [tabId, view] of tabs.getViews()) {
 		try {
 			seedPages.push(await engine.pageFor(tabId, view.webContents))
 		} catch (err) {
@@ -938,7 +398,7 @@ async function attachedTakeoverPages(): Promise<Page[]> {
 	const pages: Page[] = []
 	const seen = new Set<Page>()
 	const tryAdd = async (tabId: string): Promise<void> => {
-		const view = browserViews.get(tabId)
+		const view = tabs.getView(tabId)
 		if (!view || view.webContents.isDestroyed()) return
 		try {
 			const page = await engine.pageFor(tabId, view.webContents)
@@ -950,9 +410,9 @@ async function attachedTakeoverPages(): Promise<Page[]> {
 			/* 单个标签页附着失败不影响其余页面 */
 		}
 	}
-	await tryAdd(activeBrowserTabId)
-	for (const tabId of browserViews.keys()) {
-		if (tabId !== activeBrowserTabId) await tryAdd(tabId)
+	await tryAdd(tabs.getActiveTabId())
+	for (const tabId of [...tabs.getViews()].map(([id]) => id)) {
+		if (tabId !== tabs.getActiveTabId()) await tryAdd(tabId)
 	}
 	return pages
 }
@@ -1087,12 +547,12 @@ function hostWaitForUserOperation(opts: {
 			resolve()
 		})
 		opts.signal?.addEventListener('abort', onAbort, { once: true })
-		if (mainWindow.isDestroyed()) {
+		if (getMainWindow()!.isDestroyed()) {
 			cleanup()
 			reject(new Error('应用窗口已关闭，无法继续用户操作等待'))
 			return
 		}
-		mainWindow.webContents.send('playback:userOperation', { token, stepId: opts.stepId, prompt: opts.prompt })
+		getMainWindow()!.webContents.send(EVENTS.playbackUserOperation, { token, stepId: opts.stepId, prompt: opts.prompt })
 	})
 }
 
@@ -1264,144 +724,57 @@ function registerIpc(): void {
 	// IPC 是渲染进程访问主进程的唯一入口。文件系统、Electron 和引擎操作
 	// 均由处理器执行，preload 只公开经过筛选的窄接口。
 	/* ---------- 任务 CRUD ---------- */
-	ipcMain.handle('processLandscape:load', async () =>
+	ipcMain.handle(INVOKE_CHANNELS.processLandscape.load, async () =>
 		JSON.parse(
 			await readFile(join(app.getAppPath(), 'process_landscape', 'full.json'), 'utf8'),
 		),
 	)
-	ipcMain.handle('tasks:list', () => taskStore.listMetadata())
-	ipcMain.handle('tasks:saveProfile', (_e, patch: TaskProfilePatch) =>
+	ipcMain.handle(INVOKE_CHANNELS.tasks.list, () => taskStore.listMetadata())
+	ipcMain.handle(INVOKE_CHANNELS.tasks.saveProfile, (_e, patch: TaskProfilePatch) =>
 		taskStore.upsertProfile(patch),
 	)
-	ipcMain.handle('tasks:delete', async (_e, code: string) => {
+	ipcMain.handle(INVOKE_CHANNELS.tasks.remove, async (_e, code: string) => {
 		await taskStore.list()
 		const task = taskStore.get(code)
 		if (!task) return
 		for (const recording of task.recordings) await removeRecordingFiles(recording)
 		await taskStore.remove(code)
 	})
-	ipcMain.handle('tasks:getRecordings', async (_e, code: string) => {
+	ipcMain.handle(INVOKE_CHANNELS.tasks.getRecordings, async (_e, code: string) => {
 		await taskStore.list()
 		return taskStore.get(code)?.recordings ?? []
 	})
-	ipcMain.handle('tasks:removeRecording', async (_e, code: string, recordingId: string) => {
+	ipcMain.handle(INVOKE_CHANNELS.tasks.removeRecording, async (_e, code: string, recordingId: string) => {
 		await taskStore.list()
-		const recording = taskStore.get(code)?.recordings.find((item) => item.id === recordingId)
-		if (!recording) return
-		await removeRecordingFiles(recording)
+		const recordingMeta = taskStore.get(code)?.recordings.find((item) => item.id === recordingId)
+		if (!recordingMeta) return
+		await removeRecordingFiles(recordingMeta)
 		await taskStore.removeRecording(code, recordingId)
 	})
 
-	/* ---------- 内嵌浏览器：定位 / 显隐 ---------- */
-	ipcMain.handle('browser:setBounds', (_e, rect: { x: number; y: number; width: number; height: number }) => {
-		// ResizeObserver 会频繁上报尺寸；合并更新，约每帧只调整一次原生视图，
-		// 同时保留由主进程显式控制的可见状态。
-		browserSurfaceVisible = true
-		browserBounds.x = Math.round(rect.x)
-		browserBounds.y = Math.round(rect.y)
-		browserBounds.width = Math.max(1, Math.round(rect.width))
-		browserBounds.height = Math.max(1, Math.round(rect.height))
-		if (!browserView) return
-		if (browserBoundsTimer) clearTimeout(browserBoundsTimer)
-		browserBoundsTimer = setTimeout(() => {
-			if (!browserView || browserView.webContents.isDestroyed()) return
-			for (const view of browserViews.values()) {
-				view.setBounds(browserBounds)
-			}
-			syncBrowserVisibility()
-		}, 16)
+	/* ---------- 内嵌浏览器：定位 / 显隐（业务逻辑在 browser/browser-tabs.ts，handler 只做委托） ---------- */
+	ipcMain.handle(INVOKE_CHANNELS.browser.setBounds, (_e, rect: { x: number; y: number; width: number; height: number }) => {
+		tabs.applyRendererBounds(rect)
 	})
-	ipcMain.handle('browser:hide', () => {
-		browserSurfaceVisible = false
-		syncBrowserVisibility()
+	ipcMain.handle(INVOKE_CHANNELS.browser.hide, () => {
+		tabs.hideSurface()
 	})
-	ipcMain.handle('browser:restart', async (_event, initialUrl: string) => {
-		// 重启浏览器前串行结束正在进行的录制；不保留半截数据，确保测试
-		// 总是从一个干净的原生标签页集合开始。
-		if (recStartPromise || recPromise || recStopPromise) {
-			await stopRecordingSession({ discard: true })
-		}
-		// 回放进行中不允许重启：重启会销毁回放附着的页面，把运行中的 Test 杀掉。
-		// 空闲重置（打开工作区时的默认 URL 恢复）与 Test 启动存在异步竞态，
-		// 必须在进程边界拒绝而不是依赖渲染层时序。
-		if (playPromise) throw new Error('回放正在进行，无法重启浏览器')
-		const normalized = String(initialUrl || 'https://bosch.com.cn').trim() || 'https://bosch.com.cn'
-		let startUrl = normalized
-		try {
-			// 重启入口也位于进程边界，因此重新验证协议，不信任渲染层输入。
-			const parsed = new URL(normalized)
-			if (!['http:', 'https:'].includes(parsed.protocol)) startUrl = 'https://bosch.com.cn'
-			else startUrl = parsed.href
-		} catch {
-			startUrl = 'https://bosch.com.cn'
-		}
-
-		await resetBrowserTabs(startUrl)
-		// 完整重置路径：主标签页的附着缓存也一并放弃，随后后台重新预热。
-		engine?.forgetAll()
-		void engine?.pageFor(activeBrowserTabId, browserView.webContents).catch(() => {})
-		return browserView.webContents.getURL() || startUrl
+	ipcMain.handle(INVOKE_CHANNELS.browser.restart, async (_event, initialUrl: string) => {
+		return tabs.restart(initialUrl)
 	})
-	ipcMain.handle('browser:createTab', async () => {
-		const tabId = `tab-${Date.now()}-${browserViews.size}`
-		createBrowserTab(tabId, 'about:blank')
-		if ((recPromise || playPromise) && engine) {
-			try {
-				const view = browserViews.get(tabId)!
-				const page = await engine.pageFor(tabId, view.webContents)
-				if (!recordingAdditionalPages.includes(page)) recordingAdditionalPages.push(page)
-				if (recPromise || recStartPromise) {
-					await attachRrwebPage({ page, tabId, label: recordingTabLabel(tabId) })
-				}
-			} catch (err) {
-				console.warn(`[flowlink] 新标签页录制附着失败：`, (err as Error).message)
-			}
-		}
-		return { tabId, url: browserViews.get(tabId)?.webContents.getURL() || 'https://bosch.com.cn' }
+	ipcMain.handle(INVOKE_CHANNELS.browser.createTab, async () => {
+		return tabs.openTab()
 	})
-	ipcMain.handle('browser:switchTab', (_event, tabId: string) => {
-		const next = browserViews.get(tabId)
-		if (!next) return browserView.webContents.getURL()
-		if (browserView !== next) {
-			browserView.setVisible(false)
-			browserView = next
-			activeBrowserTabId = tabId
-			if (recPromise) {
-				recordingHostEvents.push({ action: 'tabActivated', ts: Date.now(), tabId, url: next.webContents.getURL(), title: next.webContents.getTitle() })
-				recordRrwebActivation(tabId)
-			}
-		}
-		browserView.setBounds(browserBounds)
-		browserSurfaceVisible = true
-		syncBrowserVisibility()
-		return browserView.webContents.getURL()
+	ipcMain.handle(INVOKE_CHANNELS.browser.switchTab, (_event, tabId: string) => {
+		return tabs.activateTab(tabId)
 	})
-	ipcMain.handle('browser:closeTab', (_event, tabId: string) => {
-		if (tabId === 'browser' || !browserViews.has(tabId)) return false
-		const view = browserViews.get(tabId)!
-		if (recPromise) recordingHostEvents.push({ action: 'tabClosed', ts: Date.now(), tabId, url: view.webContents.getURL(), title: view.webContents.getTitle() })
-		mainWindow.contentView.removeChildView(view)
-		view.webContents.close()
-		browserViews.delete(tabId)
-		engine?.forget(tabId)
-		for (let index = 0; index < recordingAdditionalPages.length; index++) {
-			if (recordingAdditionalPages[index].isClosed()) {
-				recordingAdditionalPages.splice(index, 1)
-				index--
-			}
-		}
-		if (activeBrowserTabId === tabId) {
-			activeBrowserTabId = 'browser'
-			browserView = browserViews.get('browser')!
-			browserView.setBounds(browserBounds)
-			syncBrowserVisibility()
-		}
-		return true
+	ipcMain.handle(INVOKE_CHANNELS.browser.closeTab, (_event, tabId: string) => {
+		return tabs.closeTab(tabId)
 	})
 
 	/** 读取一段 rrweb 录制（manifest + 各标签页事件流）供 Record 标签页回放。
 	 * 目录必须位于 artifacts 管辖的 recording-<id> / record / rrweb 内，防路径注入。 */
-	ipcMain.handle('recording:loadRrweb', async (_event, dir: string) => {
+	ipcMain.handle(INVOKE_CHANNELS.recording.loadRrweb, async (_event, dir: string) => {
 		const root = resolve(artifactsRoot)
 		const target = resolve(String(dir || ''))
 		const rel = relative(root, target)
@@ -1457,14 +830,14 @@ function registerIpc(): void {
 	})
 
 	ipcMain.handle(
-		'recording:persistMerged',
+		INVOKE_CHANNELS.recording.persistMerged,
 		async (_event, opts: { taskCode: string; flow: Flow; name: string }) =>
 			persistMergedFlow(opts.taskCode, opts.flow, opts.name),
 	)
 
 	/* ---------- Pi：从已保存录制生成细化的新 Flow（校验后返回，不落盘） ---------- */
 	ipcMain.handle(
-		'pi:generateFlow',
+		INVOKE_CHANNELS.pi.generateFlow,
 		async (
 			_event,
 			opts: {
@@ -1493,21 +866,21 @@ function registerIpc(): void {
 				flowFile: string
 			}> = []
 			for (const recordingId of opts.recordingIds) {
-				const recording = task?.recordings.find((item) => item.id === recordingId)
-				if (!recording) throw new Error(`Recording not found: ${recordingId}`)
-				flowFiles.push(recording.flowFile)
+				const recordingMeta = task?.recordings.find((item) => item.id === recordingId)
+				if (!recordingMeta) throw new Error(`Recording not found: ${recordingId}`)
+				flowFiles.push(recordingMeta.flowFile)
 				// 溯源元数据：此处同时知道 recordingId、flowFile 与已加载 flow 的
 				// id/title；生成结果的 meta.sourceFlows 记直接来源（不递归展开）。
-				const sourceFlow = await loadFlow(recording.flowFile)
+				const sourceFlow = await loadFlow(recordingMeta.flowFile)
 				sources.push({
 					recordingId,
 					flowId: sourceFlow.id,
 					title: sourceFlow.title,
-					flowFile: recording.flowFile,
+					flowFile: recordingMeta.flowFile,
 				})
 			}
 			await mkdir(flowsRoot, { recursive: true })
-			appLog('info', 'pi:generateFlow', appLogFields({
+			appLog('info', INVOKE_CHANNELS.pi.generateFlow, appLogFields({
 				task: opts.taskCode,
 				recordings: opts.recordingIds.join('|'),
 				sourceTitles: sources.map((item) => item.title).join('|'),
@@ -1527,7 +900,7 @@ function registerIpc(): void {
 				templates: getPromptTemplates().generation,
 				runPrompt: (prompt, timeoutMs) => runPiPrompt({ prompt, cwd: flowsRoot, timeoutMs, skills: getGenerationSkills() }),
 			})
-			appLog(result.ok ? 'info' : 'error', 'pi:generateFlow', appLogFields({
+			appLog(result.ok ? 'info' : 'error', INVOKE_CHANNELS.pi.generateFlow, appLogFields({
 				ok: result.ok,
 				title: result.ok ? result.title : undefined,
 				steps: result.ok ? result.flow.steps.length : undefined,
@@ -1553,7 +926,7 @@ function registerIpc(): void {
 
 	/* ---------- Pi：AI 接管后的一键流程修复（带失败与接管证据重跑细化，返回步骤提案不落盘） ---------- */
 	ipcMain.handle(
-		'pi:repairFlow',
+		INVOKE_CHANNELS.pi.repairFlow,
 		async (
 			_event,
 			opts: {
@@ -1582,8 +955,8 @@ function registerIpc(): void {
 			const takeover = opts.takeover ?? {}
 			await taskStore.list()
 			const task = taskStore.get(opts.taskCode)
-			const recording = task?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error(`Recording not found: ${opts.recordingId}`)
+			const recordingMeta = task?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error(`Recording not found: ${opts.recordingId}`)
 			const failures = (takeover.failedSteps ?? [])
 				.map(
 					(step) =>
@@ -1598,7 +971,7 @@ function registerIpc(): void {
 			let evidenceSection = ''
 			let reanchor: ReanchorEntry[] | undefined
 			if (typeof takeover.artifactDir === 'string' && takeover.artifactDir.trim()) {
-				const evidence = await buildRepairEvidence(recording.flowFile, takeover.artifactDir).catch(
+				const evidence = await buildRepairEvidence(recordingMeta.flowFile, takeover.artifactDir).catch(
 					(error) => {
 						console.warn(`[pi:repairFlow] 接管证据读取失败（忽略，继续无证据修复）: ${(error as Error).message}`)
 						return null
@@ -1629,19 +1002,19 @@ function registerIpc(): void {
 			]
 				.filter(Boolean)
 				.join('\n\n')
-			appLog('info', 'pi:repairFlow', appLogFields({
+			appLog('info', INVOKE_CHANNELS.pi.repairFlow, appLogFields({
 				recording: opts.recordingId,
 				instructionChars: instruction.length,
 				reanchorEntries: reanchor?.length ?? 0,
 			}))
 			const result = await generateRefinedFlow({
-				flowFiles: [recording.flowFile],
+				flowFiles: [recordingMeta.flowFile],
 				instruction,
 				templates: getPromptTemplates().generation,
 				...(reanchor ? { reanchor } : {}),
 				runPrompt: (prompt, timeoutMs) => runPiPrompt({ prompt, cwd: flowsRoot, timeoutMs, skills: getGenerationSkills() }),
 			})
-			appLog(result.ok ? 'info' : 'error', 'pi:repairFlow', appLogFields({
+			appLog(result.ok ? 'info' : 'error', INVOKE_CHANNELS.pi.repairFlow, appLogFields({
 				ok: result.ok,
 				title: result.ok ? result.title : undefined,
 				steps: result.ok ? result.flow.steps.length : undefined,
@@ -1667,161 +1040,51 @@ function registerIpc(): void {
 	)
 
 	/* ---------- 内嵌浏览器：导航 ---------- */
-	ipcMain.handle('recording:navigate', async (_e, url: string, tabId?: string) => {
-		const normalized = normalizeHttpUrl(url)
-		const resolvedTabId = tabId || activeBrowserTabId
-		const view = browserViews.get(resolvedTabId) ?? browserView
-		if (recPromise || recStartPromise) recordingHostEvents.push({ action: 'userNavigateRequested', ts: Date.now(), tabId: resolvedTabId, url: normalized, previousUrl: view.webContents.getURL(), title: view.webContents.getTitle() })
+	ipcMain.handle(INVOKE_CHANNELS.recording.navigate, async (_e, url: string, tabId?: string) => {
+		const normalized = tabs.normalizeHttpUrl(url)
+		const resolvedTabId = tabId || tabs.getActiveTabId()
+		const view = tabs.getView(resolvedTabId) ?? tabs.getActiveView()
+		recording.noteNavigationIntent('userNavigateRequested', resolvedTabId, normalized, view.webContents.getTitle(), view.webContents.getURL())
 		await view.webContents.loadURL(normalized)
 		return view.webContents.getURL()
 	})
-	ipcMain.handle('recording:goBack', (_e, tabId?: string) => {
-		const resolvedTabId = tabId || activeBrowserTabId
-		const view = browserViews.get(resolvedTabId) ?? browserView
-		if (recPromise || recStartPromise) recordingHostEvents.push({ action: 'historyBackRequested', ts: Date.now(), tabId: resolvedTabId, url: view.webContents.getURL(), title: view.webContents.getTitle() })
+	ipcMain.handle(INVOKE_CHANNELS.recording.goBack, (_e, tabId?: string) => {
+		const resolvedTabId = tabId || tabs.getActiveTabId()
+		const view = tabs.getView(resolvedTabId) ?? tabs.getActiveView()
+		recording.noteNavigationIntent('historyBackRequested', resolvedTabId, view.webContents.getURL(), view.webContents.getTitle())
 		view.webContents.goBack()
 		return true
 	})
-	ipcMain.handle('recording:goForward', (_e, tabId?: string) => {
-		const resolvedTabId = tabId || activeBrowserTabId
-		const view = browserViews.get(resolvedTabId) ?? browserView
-		if (recPromise || recStartPromise) recordingHostEvents.push({ action: 'historyForwardRequested', ts: Date.now(), tabId: resolvedTabId, url: view.webContents.getURL(), title: view.webContents.getTitle() })
+	ipcMain.handle(INVOKE_CHANNELS.recording.goForward, (_e, tabId?: string) => {
+		const resolvedTabId = tabId || tabs.getActiveTabId()
+		const view = tabs.getView(resolvedTabId) ?? tabs.getActiveView()
+		recording.noteNavigationIntent('historyForwardRequested', resolvedTabId, view.webContents.getURL(), view.webContents.getTitle())
 		view.webContents.goForward()
 		return true
 	})
-	ipcMain.handle('recording:reload', (_e, tabId?: string) => {
-		const resolvedTabId = tabId || activeBrowserTabId
-		const view = browserViews.get(resolvedTabId) ?? browserView
-		if (recPromise || recStartPromise) recordingHostEvents.push({ action: 'reloadRequested', ts: Date.now(), tabId: resolvedTabId, url: view.webContents.getURL(), title: view.webContents.getTitle() })
+	ipcMain.handle(INVOKE_CHANNELS.recording.reload, (_e, tabId?: string) => {
+		const resolvedTabId = tabId || tabs.getActiveTabId()
+		const view = tabs.getView(resolvedTabId) ?? tabs.getActiveView()
+		recording.noteNavigationIntent('reloadRequested', resolvedTabId, view.webContents.getURL(), view.webContents.getTitle())
 		view.webContents.reload()
 		return true
 	})
-	ipcMain.handle('recording:currentUrl', () => browserView.webContents.getURL())
+	ipcMain.handle(INVOKE_CHANNELS.recording.currentUrl, () => tabs.getActiveView().webContents.getURL())
 
 	/* ---------- 录制 ---------- */
 	ipcMain.handle(
-		'recording:start',
-		async (_e, opts: { taskCode: string; startUrl: string; preservePage?: boolean }) => {
-		// 拒绝重入，避免共享的录制状态和输出路径被两个会话覆盖。
-		if (recStartPromise || recStopPromise || recPromise) throw new Error('已有录制正在进行')
-		if (!engine) throw new Error('引擎未就绪（CDP 连接失败）')
-		const timing = perf('recording:start')
-		timing.mark('enter')
+		INVOKE_CHANNELS.recording.start,
+		async (_e, opts: { taskCode: string; startUrl: string; preservePage?: boolean }) =>
+			recording.start(opts),
+	)
 
-		const controller = new AbortController()
-		recController = controller
-		recStopRequested = false
-		recTaskCode = opts.taskCode
-		recOutPath = join(flowsRoot, `${Date.now()}-${opts.taskCode.replace(/[^\w-]/g, '')}.json`)
-
-		const start = (async () => {
-			/* 普通录制会重新导航以确保起点明确；分组重录已回放到目标状态，
-			   必须保留当前文档及其状态，不能再次刷新。 */
-			if (!opts.preservePage) {
-				await resetBrowserTabs(opts.startUrl)
-				timing.mark('resetBrowserTabs')
-			}
-
-			/* 附着 Playwright 到内嵌浏览器的 webContents */
-			const page = await withAbort(
-				engine.pageFor(activeBrowserTabId, browserView.webContents),
-				controller.signal,
-			)
-			timing.mark('pageFor-primary')
-			// 先附着当前页，再附着其他已打开页；标签页顺序必须与主进程
-			// browserViews 保持一致，供跨页录制和回放映射复用。
-			// recordingAdditionalPages 数组实例直接交给 recorder（保持引用共享，
-			// 录制中途 windowOpenHandler/browser:createTab 追加的页面也能被看到）。
-			recordingAdditionalPages = []
-			recordingTabIds = [activeBrowserTabId]
-			const seedPages: RrwebPageSeed[] = [
-				{ page, tabId: activeBrowserTabId, label: recordingTabLabel(activeBrowserTabId) },
-			]
-			recordingTabSnapshots.clear()
-			recordingHostEvents = []
-			for (const [id, view] of browserViews) recordingTabSnapshots.set(id, { url: view.webContents.getURL(), title: view.webContents.getTitle() })
-			for (const [tabId, view] of browserViews) {
-				if (tabId === activeBrowserTabId) continue
-				try {
-					const extra = await withAbort(engine.pageFor(tabId, view.webContents), controller.signal)
-					recordingAdditionalPages.push(extra)
-					recordingTabIds.push(tabId)
-					seedPages.push({ page: extra, tabId, label: recordingTabLabel(tabId) })
-				} catch (err) {
-					if (controller.signal.aborted) throw err
-					console.warn(`[flowlink] 标签页 ${tabId} 未能附着：`, (err as Error).message)
-				}
-			}
-			timing.mark('pages-attached')
-
-			// rrweb 会话先于 recorder 建立；目录策略沿用 recording-<ts> 前缀
-			// （removeRecordingFiles 的清理守卫直接兼容）。取消流程不会越过它。
-			recordingCaptureRoot = join(artifactsRoot, `recording-${Date.now()}`)
-			recordingPosterFile = ''
-			await startRrwebRecording({
-				rootDir: recordingCaptureRoot,
-				pages: seedPages,
-				activeTabId: activeBrowserTabId,
-			})
-			scheduleRecordingPoster()
-			timing.mark('rrweb-installed')
-			// 在 recorder 启动前再次检查取消，避免 Stop 与注入交错后仍开启录制。
-			if (controller.signal.aborted) throw new RecordingStartCancelledError()
-
-			recPromise = recordOnPage({
-				page,
-				pages: recordingAdditionalPages,
-				tabIds: recordingTabIds,
-				keepRaw: true,
-				startUrl: opts.startUrl,
-				skipNavigate: true,
-				outPath: recOutPath,
-				artifactsRoot,
-				hostEvents: recordingHostEvents,
-				stopSignal: controller.signal,
-				title: generatedRecordingName(),
-				onStep: (step) => {
-					if (!mainWindow.isDestroyed())
-						mainWindow.webContents.send('recording:step', step)
-				},
-			})
-
-			/* 录制在后台跑；取消/空录制是正常收尾，不作为错误提示。 */
-			recPromise.catch((err: Error) => {
-				if (recStopRequested || isEmptyRecordingError(err)) return
-				if (!mainWindow.isDestroyed())
-					mainWindow.webContents.send('recording:error', { message: err.message })
-			})
-
-			return { ok: true }
-		})()
-		recStartPromise = start
-		try {
-			const result = await start
-			timing.mark('exit')
-			return result
-		} catch (err) {
-			// Stop 引发的错误转换为取消结果；真正的启动错误仍原样抛给 IPC 调用方。
-			if (recStopRequested || controller.signal.aborted) {
-				return { ok: false, reason: 'cancelled' }
-			}
-			if (!recPromise) {
-				await discardEmptyRecordingCapture()
-				resetRecordingState()
-			}
-			throw err
-		} finally {
-			recStartPromise = null
-		}
-	})
-
-	ipcMain.handle('recording:stop', (_e, options?: { discard?: boolean }) =>
-		stopRecordingSession(options),
+	ipcMain.handle(INVOKE_CHANNELS.recording.stop, (_e, options?: { discard?: boolean }) =>
+		recording.stop(options),
 	)
 
 	/* ---------- 节点重录：只回放已有 flow 的前缀，不写 lastRun / 测试状态 ---------- */
 	ipcMain.handle(
-		'playback:runPrefix',
+		INVOKE_CHANNELS.playback.runPrefix,
 		async (_e, opts: { taskCode: string; recordingId: string; stepCount: number }) => {
 			if (playPromise) throw new Error('已有回放正在进行')
 			if (!engine) throw new Error('引擎未就绪（CDP 连接失败）')
@@ -1829,9 +1092,9 @@ function registerIpc(): void {
 				throw new Error('stepCount 必须是非负整数')
 			}
 			const task = taskStore.get(opts.taskCode)
-			const recording = task?.recordings.find((r) => r.id === opts.recordingId)
-			if (!recording) throw new Error('找不到该录制')
-			const flow = await loadFlow(recording.flowFile)
+			const recordingMeta = task?.recordings.find((r) => r.id === opts.recordingId)
+			if (!recordingMeta) throw new Error('找不到该录制')
+			const flow = await loadFlow(recordingMeta.flowFile)
 			const flattened = flattenSteps(flow.steps)
 			// 限制前缀长度到实际步骤数，避免调用方传入过大索引改变切片语义。
 			const stepCount = Math.min(opts.stepCount, flattened.length)
@@ -1856,16 +1119,16 @@ function registerIpc(): void {
 				})
 			const prefixFlow = parseFlow(
 				{ ...flow, steps: stripExecution(prefixSteps(flow.steps, stepCount)) },
-				`${recording.flowFile}#prefix-${stepCount}`,
+				`${recordingMeta.flowFile}#prefix-${stepCount}`,
 			)
 			// 前缀回放需要从 Flow 的起始 URL 重建环境；之后保持页面不刷新，
 			// 录制才能直接接续回放抵达的状态。
 			// 首步是 navigate 时传 navigate:false，由执行器首步 goto 做唯一导航
 			// （消除 loadURL 与 goto 的双导航竞态，见 resetBrowserTabs 注释）。
 			const firstStepIsNavigate = flattened[0]?.step.kind === 'navigate'
-			await resetBrowserTabs(flow.meta.env.startUrl, firstStepIsNavigate ? { navigate: false } : {})
+			await tabs.reset(flow.meta.env.startUrl, firstStepIsNavigate ? { navigate: false } : {})
 			const seedPages = await attachPlaybackPages()
-			const tabIds = [...browserViews.keys()]
+			const tabIds = [...tabs.getViews()].map(([id]) => id)
 			const registrations = new Set<Promise<void>>()
 			playAbortController = new AbortController()
 			playPromise = playOnPage({
@@ -1878,7 +1141,7 @@ function registerIpc(): void {
 				highlightSteps: true,
 				stopOnFailure: true,
 				skipNavigate: false,
-				openPage: createNativePlaybackPage(false, (msg) => console.log(`[playback:prefix] ${msg}`)),
+				openPage: tabs.createNativePlaybackPage(false, (msg) => console.log(`[playback:prefix] ${msg}`)),
 				onPage: (page, index) => {
 					// Playwright 回调可能先于原生标签页映射登记；用有限轮询等待
 					// EngineBridge 完成映射，超时则让整次前缀操作明确失败。
@@ -1916,7 +1179,7 @@ function registerIpc(): void {
 
 	/* ---------- 回放 ---------- */
 	ipcMain.handle(
-		'playback:run',
+		INVOKE_CHANNELS.playback.run,
 		async (
 			_e,
 			opts: {
@@ -1948,15 +1211,15 @@ function registerIpc(): void {
 		}
 
 		const task = taskStore.get(opts.taskCode)
-		const recording = task?.recordings.find((r) => r.id === opts.recordingId)
-		if (!recording) throw new Error('找不到该录制')
+		const recordingMeta = task?.recordings.find((r) => r.id === opts.recordingId)
+		if (!recordingMeta) throw new Error('找不到该录制')
 
-		const flow: Flow = await loadFlow(recording.flowFile)
+		const flow: Flow = await loadFlow(recordingMeta.flowFile)
 		/* Reference 统一校验闸门：回放启动前一次性收集全部违规（对象 label+规则+原因），
 		 * 有违规以结构化错误拒绝启动；无违规把解析后值表（公式求值/大小写转换/空串填充/
 		 * 附件→工件内绝对路径）传给 executor——executor 不再承担缺失失败职责（仅防御性
 		 * 拒绝未知机器键模板引用）。非必填且无值/默认/公式的对象以空串注入（既定语义变化）。 */
-		const gate = await gateReferenceVariables(flow.variables, opts.variables ?? {}, recording.artifactsDir)
+		const gate = await gateReferenceVariables(flow.variables, opts.variables ?? {}, recordingMeta.artifactsDir)
 		if (!gate.ok) {
 			throw new Error(`REFERENCE_VALIDATION:${JSON.stringify(gate.issues)}`)
 		}
@@ -1985,16 +1248,14 @@ function registerIpc(): void {
 			// 导航、由首步 goto 做唯一导航——不再与本函数的 loadURL 双导航在途竞争
 			// （间歇 net::ERR_ABORTED 的根因）。
 			const firstStepIsNavigate = flattenedSteps[0]?.step.kind === 'navigate'
-			await resetBrowserTabs(flow.meta.env.startUrl, firstStepIsNavigate ? { navigate: false } : {})
+			await tabs.reset(flow.meta.env.startUrl, firstStepIsNavigate ? { navigate: false } : {})
 		}
 		const seedPages = await attachPlaybackPages()
 		// Test 运行由用户主动触发，浏览器 surface 必然位于 Test 布局。resetBrowserTabs
 		// 会隐藏视图，而渲染端的 bounds 上报有几何去重、回放期间布局不变时不会重报；
 		// 这里显式恢复可见（与 createNativeBrowserTab 同语义），避免整个回放期间
 		// 浏览器区域空白。
-		browserSurfaceVisible = true
-		ensureBrowserBounds()
-		syncBrowserVisibility()
+		tabs.markSurfaceVisible()
 
 		playAbortController = new AbortController()
 		playPromise = playOnPage({
@@ -2011,10 +1272,10 @@ function registerIpc(): void {
 			abortSignal: playAbortController.signal,
 			waitForUserOperation: ({ stepId, prompt, signal }) =>
 				hostWaitForUserOperation({ stepId, prompt, signal }),
-			openPage: createNativePlaybackPage(true, (msg) => console.log(`[playback:${flow.id}] ${msg}`)),
+			openPage: tabs.createNativePlaybackPage(true, (msg) => console.log(`[playback:${flow.id}] ${msg}`)),
 			onStep: (r) => {
-				if (!mainWindow.isDestroyed())
-					mainWindow.webContents.send('playback:step', r)
+				if (!getMainWindow()!.isDestroyed())
+					getMainWindow()!.webContents.send(EVENTS.playbackStep, r)
 			},
 			onLog: (msg) => {
 				console.log(`[playback:${flow.id}] ${msg}`)
@@ -2024,8 +1285,8 @@ function registerIpc(): void {
 		try {
 			const result = await playPromise
 			// 先推送最终结果，再更新持久化摘要；步骤详情仍由运行产物保存。
-			if (!mainWindow.isDestroyed())
-				mainWindow.webContents.send('playback:done', result)
+			if (!getMainWindow()!.isDestroyed())
+				getMainWindow()!.webContents.send(EVENTS.playbackDone, result)
 
 			/* 更新 lastRun。
 			 * assisted 循环（渲染端 runAiAssistedTest）中的 resume 失败是中间态：
@@ -2046,8 +1307,8 @@ function registerIpc(): void {
 		} catch (err) {
 			// 执行器异常通过事件和 IPC 返回值双向通知，以兼容订阅式与请求式调用方。
 			const message = (err as Error).message
-			if (!mainWindow.isDestroyed())
-				mainWindow.webContents.send('playback:error', { message })
+			if (!getMainWindow()!.isDestroyed())
+				getMainWindow()!.webContents.send(EVENTS.playbackError, { message })
 			return { ok: false, error: message } as unknown as RunResult
 		} finally {
 			playPromise = null
@@ -2055,14 +1316,14 @@ function registerIpc(): void {
 		}
 	})
 
-	ipcMain.handle('playback:continueUserOperation', (_event, token: string) => {
+	ipcMain.handle(INVOKE_CHANNELS.playback.continueUserOperation, (_event, token: string) => {
 		const resume = pendingUserOperationWaits.get(token)
 		if (!resume) return false
 		resume()
 		return true
 	})
 
-	ipcMain.handle('playback:stop', async () => {
+	ipcMain.handle(INVOKE_CHANNELS.playback.stop, async () => {
 		if (aiTakeoverInProgress()) {
 			await abortAiTakeover()
 			return true
@@ -2078,7 +1339,7 @@ function registerIpc(): void {
 
 	/* ---------- AI 接管续跑：Test 失败后由用户触发，browser-use 附着内嵌浏览器 ---------- */
 	ipcMain.handle(
-		'playback:aiContinue',
+		INVOKE_CHANNELS.playback.aiContinue,
 		async (
 			_e,
 			opts: {
@@ -2115,16 +1376,16 @@ function registerIpc(): void {
 				throw new Error('AI 接管变量无效')
 			}
 			if (playPromise) throw new Error('已有回放正在进行')
-			if (recPromise || recStartPromise) throw new Error('录制会话进行中，无法接管')
+			if (recording.isActive()) throw new Error('录制会话进行中，无法接管')
 			if (aiTakeoverInProgress()) throw new Error('AI 接管已在进行')
 			if (!engine) throw new Error('引擎未就绪（CDP 连接失败）')
 			await taskStore.list()
 			const task = taskStore.get(opts.taskCode)
-			const recording = task?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error(`Recording not found: ${opts.recordingId}`)
-			const flow = await loadFlow(recording.flowFile)
+			const recordingMeta = task?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error(`Recording not found: ${opts.recordingId}`)
+			const flow = await loadFlow(recordingMeta.flowFile)
 			// Reference 统一校验闸门（与 playback:run 同源）：违规拒绝接管启动，无违规传解析后值表。
-			const gate = await gateReferenceVariables(flow.variables, opts.variables ?? {}, recording.artifactsDir)
+			const gate = await gateReferenceVariables(flow.variables, opts.variables ?? {}, recordingMeta.artifactsDir)
 			if (!gate.ok) {
 				throw new Error(`REFERENCE_VALIDATION:${JSON.stringify(gate.issues)}`)
 			}
@@ -2151,16 +1412,16 @@ function registerIpc(): void {
 						hostWaitForUserOperation({ stepId, prompt, signal }),
 					captureEvidence: captureTakeoverEvidence,
 					onStep: (event) => {
-						if (!mainWindow.isDestroyed())
-							mainWindow.webContents.send('playback:aiStep', {
+						if (!getMainWindow()!.isDestroyed())
+							getMainWindow()!.webContents.send(EVENTS.playbackAiStep, {
 								...event,
 								taskCode: opts.taskCode,
 								recordingId: opts.recordingId,
 							})
 					},
 					onDone: (result) => {
-						if (!mainWindow.isDestroyed())
-							mainWindow.webContents.send('playback:aiDone', {
+						if (!getMainWindow()!.isDestroyed())
+							getMainWindow()!.webContents.send(EVENTS.playbackAiDone, {
 								...result,
 								taskCode: opts.taskCode,
 								recordingId: opts.recordingId,
@@ -2185,8 +1446,8 @@ function registerIpc(): void {
 				},
 			}).catch((error) => {
 				const message = (error as Error).message
-				if (!mainWindow.isDestroyed())
-					mainWindow.webContents.send('playback:aiDone', {
+				if (!getMainWindow()!.isDestroyed())
+					getMainWindow()!.webContents.send(EVENTS.playbackAiDone, {
 						ok: false,
 						completed: [],
 						remaining: [],
@@ -2203,11 +1464,11 @@ function registerIpc(): void {
 
 
 	/* ---------- Pi Coding Agent: AI bedrock ---------- */
-	ipcMain.handle('pi:status', async () => piStatus())
-	ipcMain.handle('pi:prewarm', () => prewarmPi())
+	ipcMain.handle(INVOKE_CHANNELS.pi.status, async () => piStatus())
+	ipcMain.handle(INVOKE_CHANNELS.pi.prewarm, () => prewarmPi())
 	/** 用户主动停止：拒绝所有挂起的 Pi 请求并终止 worker，下次请求自动重建。 */
-	ipcMain.handle('pi:stop', () => disposePiWorker('Pi request cancelled by user'))
-	ipcMain.handle('pi:prompt', async (_event, opts: { prompt: string; timeoutMs?: number }) => {
+	ipcMain.handle(INVOKE_CHANNELS.pi.stop, () => disposePiWorker('Pi request cancelled by user'))
+	ipcMain.handle(INVOKE_CHANNELS.pi.prompt, async (_event, opts: { prompt: string; timeoutMs?: number }) => {
 		if (!opts || typeof opts.prompt !== 'string') throw new Error('Pi request is invalid')
 		// Keep the agent's workspace inside FlowLink's own workflow/artifact directory.
 		// This workflow assistant has no Pi tools enabled; FlowLink validates and persists any generated material itself.
@@ -2217,10 +1478,10 @@ function registerIpc(): void {
 		return { text: result.text }
 	})
 	/** 提示词模板下发：渲染层 AI 面板组装建议请求时使用（config/prompts.json）。 */
-	ipcMain.handle('pi:promptTemplates', () => getPromptTemplates())
+	ipcMain.handle(INVOKE_CHANNELS.pi.promptTemplates, () => getPromptTemplates())
 	/** AI 面板聊天诊断日志：渲染层送来的结构化事件（用户消息/advice 原文与意图判定/
 	 * 生成开始与结果）写入应用日志 ai-chat 模块；序列化失败不影响聊天。 */
-	ipcMain.handle('ai:logChat', (_event, payload: unknown) => {
+	ipcMain.handle(INVOKE_CHANNELS.pi.logChat, (_event, payload: unknown) => {
 		try {
 			appLog('info', 'ai-chat', JSON.stringify(payload))
 		} catch {
@@ -2230,7 +1491,7 @@ function registerIpc(): void {
 	})
 
 	/* ---------- Flow 读取（分析页用） ---------- */
-	ipcMain.handle('flow:load', async (_e, flowFile: string) => {
+	ipcMain.handle(INVOKE_CHANNELS.flow.load, async (_e, flowFile: string) => {
 		const flow: Flow = await loadFlow(flowFile)
 		return flow
 	})
@@ -2240,7 +1501,7 @@ function registerIpc(): void {
 	 * 路径白名单校验（禁止绝对路径 / 越界）在主进程完成，渲染端不拼路径。
 	 */
 	ipcMain.handle(
-		'recording:artifactsPath',
+		INVOKE_CHANNELS.recording.artifactsPath,
 		async (_event, opts: { taskCode: string; recordingId: string }) => {
 			if (
 				!opts ||
@@ -2249,8 +1510,8 @@ function registerIpc(): void {
 			) {
 				throw new Error('Artifacts request is invalid')
 			}
-			const recording = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error('找不到该录制')
+			const recordingMeta = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error('找不到该录制')
 			// crop 可能带 sidecar（screencast 采集的整帧 + 裁剪矩形）：rect/frame
 			// 一并返回，渲染端 CSS 裁剪显示；无 sidecar 的（旧数据/回退路径真裁剪）无 rect。
 			const crops: Array<{
@@ -2260,8 +1521,8 @@ function registerIpc(): void {
 				frame?: { width: number; height: number }
 			}> = []
 			try {
-				const flow = await loadFlow(recording.flowFile)
-				const root = resolve(recording.artifactsDir)
+				const flow = await loadFlow(recordingMeta.flowFile)
+				const root = resolve(recordingMeta.artifactsDir)
 				const collect = async (steps: unknown[]) => {
 					for (const raw of steps || []) {
 						const step = raw as {
@@ -2318,11 +1579,11 @@ function registerIpc(): void {
 			} catch (error) {
 				console.error(`[artifacts] 读取 crop 失败: ${(error as Error).message}`)
 			}
-			return { artifactsDir: recording.artifactsDir, crops }
+			return { artifactsDir: recordingMeta.artifactsDir, crops }
 		},
 	)
 	ipcMain.handle(
-		'flow:updateVariables',
+		INVOKE_CHANNELS.flow.updateVariables,
 		async (
 			_event,
 			opts: {
@@ -2343,13 +1604,13 @@ function registerIpc(): void {
 			if (opts.attachments !== undefined && !Array.isArray(opts.attachments)) {
 				throw new Error('附件上传列表无效')
 			}
-			const recording = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error('找不到该录制')
+			const recordingMeta = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error('找不到该录制')
 			// Reference 元数据（label/必填/校验/活动/附件）与附件字节在同一 IPC 内、
 			// 同一次版本递增落盘（原子保存：失败回滚新写文件，成功后清理孤儿旧文件）。
 			const saved = await saveVariablesWithAttachments({
-				flowFile: recording.flowFile,
-				artifactsDir: recording.artifactsDir,
+				flowFile: recordingMeta.flowFile,
+				artifactsDir: recordingMeta.artifactsDir,
 				variables: opts.variables,
 				attachments: opts.attachments,
 			})
@@ -2360,7 +1621,7 @@ function registerIpc(): void {
 	/* ---------- Reference：目录 / 即时校验 / 上传文件持久化 ---------- */
 
 	/** 类型目录 + 显示映射的唯一来源（渲染层不复制映射表） */
-	ipcMain.handle('reference:catalog', () => ({
+	ipcMain.handle(INVOKE_CHANNELS.reference.catalog, () => ({
 		types: REFERENCE_TYPES.map((type) => ({ value: type, display: TYPE_DISPLAY[type] })),
 		fileExtensions: REFERENCE_FILE_EXTENSIONS,
 	}))
@@ -2370,7 +1631,7 @@ function registerIpc(): void {
 	 * 返回 { ok, issues }（issues 仅 label 重复类）。
 	 */
 	ipcMain.handle(
-		'reference:validateObject',
+		INVOKE_CHANNELS.reference.validateObject,
 		(_event, opts: { objects: unknown[]; name: string }) => {
 			if (!opts || !Array.isArray(opts.objects) || typeof opts.name !== 'string') {
 				throw new Error('校验请求无效')
@@ -2396,7 +1657,7 @@ function registerIpc(): void {
 
 	/** 全量校验（回放前干跑）：返回 Mandatory 缺失清单与解析后值表 */
 	ipcMain.handle(
-		'reference:validateAll',
+		INVOKE_CHANNELS.reference.validateAll,
 		(_event, opts: { objects: unknown[]; values?: Record<string, string> }) => {
 			if (!opts || !Array.isArray(opts.objects)) throw new Error('校验请求无效')
 			const parsed = VariableSchema.array().safeParse(opts.objects)
@@ -2416,7 +1677,7 @@ function registerIpc(): void {
 	 * artifacts/<recordingId>/references/，元数据入 flow.referenceFiles，版本递增。
 	 */
 	ipcMain.handle(
-		'flow:addReferenceFile',
+		INVOKE_CHANNELS.reference.addFile,
 		async (
 			_event,
 			opts: { taskCode: string; recordingId: string; name: string; data: Uint8Array },
@@ -2437,8 +1698,8 @@ function registerIpc(): void {
 						? Uint8Array.from(Buffer.from(opts.data, 'base64'))
 						: undefined
 			if (!bytes || !bytes.byteLength) throw new Error('Reference 文件内容为空')
-			const recording = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error('找不到该录制')
+			const recordingMeta = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error('找不到该录制')
 			const mappedType = referenceTypeFromFileName(opts.name)
 			if (!mappedType || !(['excel', 'word', 'csv', 'md'] as const).includes(mappedType as 'excel')) {
 				throw new Error(
@@ -2446,8 +1707,8 @@ function registerIpc(): void {
 				)
 			}
 			const type = mappedType as 'excel' | 'word' | 'csv' | 'md'
-			const flow = await loadFlow(recording.flowFile)
-			const referencesDir = join(recording.artifactsDir, 'references')
+			const flow = await loadFlow(recordingMeta.flowFile)
+			const referencesDir = join(recordingMeta.artifactsDir, 'references')
 			const existing = await readdir(referencesDir).catch(() => [] as string[])
 			const plan = planReferenceFileTarget(referencesDir, opts.name, existing)
 			await mkdir(referencesDir, { recursive: true })
@@ -2459,17 +1720,17 @@ function registerIpc(): void {
 					version: flow.version + 1,
 					referenceFiles: [...(flow.referenceFiles ?? []), entry],
 				},
-				recording.flowFile,
+				recordingMeta.flowFile,
 				{ strict: true },
 			)
-			await saveFlow(updated, recording.flowFile, { backup: true })
+			await saveFlow(updated, recordingMeta.flowFile, { backup: true })
 			return entry
 		},
 	)
 
 	/** 删除 Reference 文件：删工件文件 + 元数据 + 版本递增（幂等：文件缺失不报错） */
 	ipcMain.handle(
-		'flow:removeReferenceFile',
+		INVOKE_CHANNELS.reference.removeFile,
 		async (_event, opts: { taskCode: string; recordingId: string; fileId: string }) => {
 			if (
 				!opts ||
@@ -2479,15 +1740,15 @@ function registerIpc(): void {
 			) {
 				throw new Error('Reference 文件删除请求无效')
 			}
-			const recording = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error('找不到该录制')
-			const flow = await loadFlow(recording.flowFile)
+			const recordingMeta = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error('找不到该录制')
+			const flow = await loadFlow(recordingMeta.flowFile)
 			const entry = flow.referenceFiles.find((file) => file.id === opts.fileId)
 			if (!entry) throw new Error('找不到该 Reference 文件')
-			const referencesDir = join(recording.artifactsDir, 'references')
-			const absolutePath = resolve(recording.artifactsDir, entry.path)
+			const referencesDir = join(recordingMeta.artifactsDir, 'references')
+			const absolutePath = resolve(recordingMeta.artifactsDir, entry.path)
 			// 双重防逃逸：必须同时落在工件根与 references/ 子目录内
-			if (!isInsideDirectory(recording.artifactsDir, absolutePath) || !isInsideDirectory(referencesDir, absolutePath)) {
+			if (!isInsideDirectory(recordingMeta.artifactsDir, absolutePath) || !isInsideDirectory(referencesDir, absolutePath)) {
 				throw new Error(`Reference 文件路径越界被拒绝：${entry.path}`)
 			}
 			await rm(absolutePath, { force: true })
@@ -2497,17 +1758,17 @@ function registerIpc(): void {
 					version: flow.version + 1,
 					referenceFiles: flow.referenceFiles.filter((file) => file.id !== opts.fileId),
 				},
-				recording.flowFile,
+				recordingMeta.flowFile,
 				{ strict: true },
 			)
-			await saveFlow(updated, recording.flowFile, { backup: true })
+			await saveFlow(updated, recordingMeta.flowFile, { backup: true })
 			return true
 		},
 	)
 
 	/** 持久化文件的下载 URL：路径校验后返回 file:///（渲染层不拼路径） */
 	ipcMain.handle(
-		'reference:fileUrl',
+		INVOKE_CHANNELS.reference.fileUrl,
 		async (_event, opts: { taskCode: string; recordingId: string; fileId: string }) => {
 			if (
 				!opts ||
@@ -2517,13 +1778,13 @@ function registerIpc(): void {
 			) {
 				throw new Error('Reference 文件请求无效')
 			}
-			const recording = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error('找不到该录制')
-			const flow = await loadFlow(recording.flowFile)
+			const recordingMeta = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error('找不到该录制')
+			const flow = await loadFlow(recordingMeta.flowFile)
 			const entry = flow.referenceFiles.find((file) => file.id === opts.fileId)
 			if (!entry) throw new Error('找不到该 Reference 文件')
-			const referencesDir = join(recording.artifactsDir, 'references')
-			const absolutePath = resolve(recording.artifactsDir, entry.path)
+			const referencesDir = join(recordingMeta.artifactsDir, 'references')
+			const absolutePath = resolve(recordingMeta.artifactsDir, entry.path)
 			if (!isInsideDirectory(referencesDir, absolutePath)) {
 				throw new Error(`Reference 文件路径越界被拒绝：${entry.path}`)
 			}
@@ -2541,7 +1802,7 @@ function registerIpc(): void {
 	 * 防逃逸（必须落在 <artifactsDir>/references/ 内）。返回 Uint8Array。
 	 */
 	ipcMain.handle(
-		'reference:attachmentBytes',
+		INVOKE_CHANNELS.reference.attachmentBytes,
 		async (
 			_event,
 			opts: { taskCode: string; recordingId: string; path: string },
@@ -2555,14 +1816,14 @@ function registerIpc(): void {
 			) {
 				throw new Error('附件读取请求无效')
 			}
-			const recording = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error('找不到该录制')
-			const absolutePath = resolveAttachmentPath(recording.artifactsDir, opts.path)
+			const recordingMeta = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error('找不到该录制')
+			const absolutePath = resolveAttachmentPath(recordingMeta.artifactsDir, opts.path)
 			return new Uint8Array(await readFile(absolutePath))
 		},
 	)
 	ipcMain.handle(
-		'flow:updateSteps',
+		INVOKE_CHANNELS.flow.updateSteps,
 		async (_event, opts: { taskCode: string; recordingId: string; steps: unknown[] }) => {
 			if (
 				!opts ||
@@ -2572,24 +1833,24 @@ function registerIpc(): void {
 			) {
 				throw new Error('Flow steps 更新请求无效')
 			}
-			const recording = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error('找不到该录制')
-			const flow = await loadFlow(recording.flowFile)
+			const recordingMeta = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error('找不到该录制')
+			const flow = await loadFlow(recordingMeta.flowFile)
 			// 人工编辑生效前先存旧版历史快照（只存不用；写失败不阻塞保存）。
-			await writeFlowHistorySnapshot(recording, flow, 'human', 'Manual edit (Process/Instruction)')
+			await writeFlowHistorySnapshot(recordingMeta, flow, 'human', 'Manual edit (Process/Instruction)')
 			const updated = parseFlow({
 				...flow,
 				version: flow.version + 1,
 				steps: opts.steps,
-			}, recording.flowFile, { strict: true })
-			await saveFlow(updated, recording.flowFile, { backup: true })
+			}, recordingMeta.flowFile, { strict: true })
+			await saveFlow(updated, recordingMeta.flowFile, { backup: true })
 			return updated
 		},
 	)
 
 	/* ---------- REFINED 单线演进：pending 暂存 / 读取 / 确认 / 丢弃 ---------- */
 	ipcMain.handle(
-		'flow:stagePending',
+		INVOKE_CHANNELS.flow.stagePending,
 		async (
 			_event,
 			opts: {
@@ -2613,14 +1874,14 @@ function registerIpc(): void {
 				throw new Error('待确认更新保存请求无效')
 			}
 			await taskStore.list()
-			const recording = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error('找不到该录制')
+			const recordingMeta = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error('找不到该录制')
 			// 分流守卫：pending 只面向 REFINED（isRefined）记录；原始 Record 必须走另存新纪录路径。
-			if (!recording.isRefined) throw new Error('原始录制不适用待确认更新（请走另存新纪录路径）')
-			const current = await loadFlow(recording.flowFile)
+			if (!recordingMeta.isRefined) throw new Error('原始录制不适用待确认更新（请走另存新纪录路径）')
+			const current = await loadFlow(recordingMeta.flowFile)
 			// 与 saveFlow 同一约束：先完整校验再落盘；单槽设计，新 pending 覆盖旧 pending。
-			const flow = parseFlow(opts.flow, pendingPathOf(recording), { strict: true })
-			const existedBefore = !!(await readPending(recording))
+			const flow = parseFlow(opts.flow, pendingPathOf(recordingMeta), { strict: true })
+			const existedBefore = !!(await readPending(recordingMeta))
 			const createdAt = new Date().toISOString()
 			const pending: FlowPending = {
 				version: 1,
@@ -2633,12 +1894,12 @@ function registerIpc(): void {
 					: [],
 				baseVersion: current.version,
 			}
-			await writeJsonAtomic(pendingPathOf(recording), pending)
+			await writeJsonAtomic(pendingPathOf(recordingMeta), pending)
 			await taskStore.patchRecording(opts.taskCode, opts.recordingId, {
 				pendingUpdate: { at: createdAt, source: opts.source },
 			})
-			if (!mainWindow.isDestroyed()) {
-				mainWindow.webContents.send('ai:pending', {
+			if (!getMainWindow()!.isDestroyed()) {
+				getMainWindow()!.webContents.send(EVENTS.aiPending, {
 					taskCode: opts.taskCode,
 					recordingId: opts.recordingId,
 					at: createdAt,
@@ -2650,37 +1911,37 @@ function registerIpc(): void {
 	)
 
 	ipcMain.handle(
-		'flow:loadPending',
+		INVOKE_CHANNELS.flow.loadPending,
 		async (_event, opts: { taskCode: string; recordingId: string }) => {
 			if (!opts || typeof opts.taskCode !== 'string' || typeof opts.recordingId !== 'string') {
 				throw new Error('待确认更新读取请求无效')
 			}
 			await taskStore.list()
-			const recording = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error('找不到该录制')
-			return readPending(recording)
+			const recordingMeta = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error('找不到该录制')
+			return readPending(recordingMeta)
 		},
 	)
 
 	ipcMain.handle(
-		'flow:confirmPending',
+		INVOKE_CHANNELS.flow.confirmPending,
 		async (_event, opts: { taskCode: string; recordingId: string }) => {
 			if (!opts || typeof opts.taskCode !== 'string' || typeof opts.recordingId !== 'string') {
 				throw new Error('待确认更新确认请求无效')
 			}
 			await taskStore.list()
-			const recording = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error('找不到该录制')
-			const pending = await readPending(recording)
+			const recordingMeta = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error('找不到该录制')
+			const pending = await readPending(recordingMeta)
 			if (!pending) throw new Error('当前没有待确认的流程更新')
-			const current = await loadFlow(recording.flowFile)
+			const current = await loadFlow(recordingMeta.flowFile)
 			if (pending.baseVersion !== current.version) {
 				throw new Error(
 					`待确认版本基于 v${pending.baseVersion} 生成，当前流程已是 v${current.version}（生成后有新的修改生效）。请重新生成。`,
 				)
 			}
 			const updated = await persistFlowUpdate(
-				recording,
+				recordingMeta,
 				pending.flow,
 				pending.source === 'takeover-repair' ? 'repair-apply' : 'refine-apply',
 				pending.summary || `Confirm ${pending.source} pending update`,
@@ -2688,7 +1949,7 @@ function registerIpc(): void {
 			// pending 文件与标记同生同灭；清理失败只记日志（残留 pending 会因
 			// baseVersion 落后被 Confirm 拒绝并提示重新生成，用户可 Discard 兜底）。
 			try {
-				await rm(pendingPathOf(recording), { force: true })
+				await rm(pendingPathOf(recordingMeta), { force: true })
 				await taskStore.patchRecording(opts.taskCode, opts.recordingId, { pendingUpdate: undefined })
 			} catch (error) {
 				console.warn(`[flowlink] pending 清理失败（忽略）: ${(error as Error).message}`)
@@ -2698,15 +1959,15 @@ function registerIpc(): void {
 	)
 
 	ipcMain.handle(
-		'flow:discardPending',
+		INVOKE_CHANNELS.flow.discardPending,
 		async (_event, opts: { taskCode: string; recordingId: string }) => {
 			if (!opts || typeof opts.taskCode !== 'string' || typeof opts.recordingId !== 'string') {
 				throw new Error('待确认更新丢弃请求无效')
 			}
 			await taskStore.list()
-			const recording = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error('找不到该录制')
-			await rm(pendingPathOf(recording), { force: true })
+			const recordingMeta = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error('找不到该录制')
+			await rm(pendingPathOf(recordingMeta), { force: true })
 			await taskStore.patchRecording(opts.taskCode, opts.recordingId, { pendingUpdate: undefined })
 			return true
 		},
@@ -2714,7 +1975,7 @@ function registerIpc(): void {
 
 	/* ---------- 接管修复直落盘：不产生 pending，version+1 即刻生效 ---------- */
 	ipcMain.handle(
-		'flow:directUpdate',
+		INVOKE_CHANNELS.flow.directUpdate,
 		async (
 			_event,
 			opts: { taskCode: string; recordingId: string; flow: unknown; summary?: string },
@@ -2729,13 +1990,13 @@ function registerIpc(): void {
 				throw new Error('流程直落盘请求无效')
 			}
 			await taskStore.list()
-			const recording = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
-			if (!recording) throw new Error('找不到该录制')
-			if (!recording.isRefined) throw new Error('原始录制不适用直落盘（请走 REPAIRED- 另存路径）')
+			const recordingMeta = taskStore.get(opts.taskCode)?.recordings.find((item) => item.id === opts.recordingId)
+			if (!recordingMeta) throw new Error('找不到该录制')
+			if (!recordingMeta.isRefined) throw new Error('原始录制不适用直落盘（请走 REPAIRED- 另存路径）')
 			// 先完整校验再生效；不做 baseVersion 校验（修复以最新现场为准，历史快照兜底回滚）。
-			const flow = parseFlow(opts.flow, recording.flowFile, { strict: true })
+			const flow = parseFlow(opts.flow, recordingMeta.flowFile, { strict: true })
 			return persistFlowUpdate(
-				recording,
+				recordingMeta,
 				flow,
 				'repair-apply',
 				typeof opts.summary === 'string' && opts.summary.trim()

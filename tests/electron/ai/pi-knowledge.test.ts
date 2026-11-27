@@ -461,9 +461,11 @@ describe('generation-only skills wiring', () => {
 			wired.every((call) => call.includes('skills: getGenerationSkills()')),
 			'both generation callbacks must pass skills: getGenerationSkills()',
 		)
-		const generateFlowIndex = mainSource.indexOf("'pi:generateFlow'")
-		const repairFlowIndex = mainSource.indexOf("'pi:repairFlow'")
-		const adviceIndex = mainSource.indexOf("'pi:prompt'")
+		// 3.1 起通道名改为 ipc/channels.ts 常量；源码定位的针字符同步改为常量表达式，
+		// 断言意图不变：skills 只出现在两个生成入口的 runPrompt 回调里。
+		const generateFlowIndex = mainSource.indexOf('INVOKE_CHANNELS.pi.generateFlow')
+		const repairFlowIndex = mainSource.indexOf('INVOKE_CHANNELS.pi.repairFlow')
+		const adviceIndex = mainSource.indexOf('INVOKE_CHANNELS.pi.prompt,')
 		assert.ok(generateFlowIndex >= 0 && repairFlowIndex >= 0 && adviceIndex >= 0)
 		for (const call of wired) {
 			const callIndex = mainSource.indexOf(call)
@@ -471,7 +473,7 @@ describe('generation-only skills wiring', () => {
 				(callIndex > generateFlowIndex && callIndex < repairFlowIndex) || callIndex > repairFlowIndex
 			assert.ok(inGeneration, 'skills-wired callback must live in a generation handler')
 		}
-		const adviceHandler = mainSource.slice(adviceIndex, mainSource.indexOf('pi:promptTemplates'))
+		const adviceHandler = mainSource.slice(adviceIndex, mainSource.indexOf('INVOKE_CHANNELS.pi.promptTemplates'))
 		assert.ok(!adviceHandler.includes('skills:'), 'advice handler must not pass skills')
 		// 预热消息不带 skills；worker 仅在 request.skills 存在时进入生成模式
 		const agentSource = await readFile(join(process.cwd(), 'electron', 'ai', 'pi-agent.ts'), 'utf8')
