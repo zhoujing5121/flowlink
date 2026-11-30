@@ -179,6 +179,7 @@ const api = {
 		// 事件通道名称本身就是能力边界：即使通道名由渲染进程传入，也只能
 		// 订阅下方明确允许的事件，不能监听任意 IPC 消息。
 		if (!valid.includes(channel as (typeof EVENT_WHITELIST)[number])) return () => {}
+		/** 包装渲染层回调：剥掉 Electron event 对象（渲染层只见业务参数），并注册进 ipcRenderer。 */
 		const listener = (_event: unknown, ...args: unknown[]) => handler(...args)
 		ipcRenderer.on(channel, listener)
 		return () => ipcRenderer.removeListener(channel, listener)

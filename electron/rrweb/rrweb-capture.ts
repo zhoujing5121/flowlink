@@ -79,6 +79,7 @@ interface RrwebTabSession {
 }
 
 let injectSourcePromise: Promise<string> | undefined
+/** 读取注入脚本产物（带模块级缓存）：多个标签页挂接共享同一次读盘。 */
 function injectSource(): Promise<string> {
 	injectSourcePromise ??= readFile(INJECT_JS_PATH, 'utf8')
 	return injectSourcePromise
@@ -94,10 +95,12 @@ let sinks = new Map<string, (event: unknown) => void>()
 /** 已 exposeBinding 的 Page 对象（Playwright 同名重复注册会抛错）。 */
 const bindingPages = new WeakSet<object>()
 
+/** 注入源码 + boot 调用拼成一段可执行脚本；tabId 经 JSON 序列化内嵌，页内用完后转递给事件绑定。 */
 function bootScript(source: string, tabId: string): string {
 	return `${source};window.__flowlinkRrwebBoot&&window.__flowlinkRrwebBoot(${JSON.stringify(tabId)});`
 }
 
+/** 幂等注册页面 → Node 的事件绑定：同一 Page 只注册一次；「已注册」冲突（CDP 重连残留）安全忽略。 */
 async function ensureEventBinding(page: Page): Promise<void> {
 	if (bindingPages.has(page)) return
 	try {
@@ -122,6 +125,7 @@ let lastHealthWriteAt = 0
 
 /** 串行化 manifest 写入（tmp+rename 原子写不能并发；链上失败不中断后续）。 */
 let manifestWriteChain: Promise<void> = Promise.resolve()
+/** manifest 写入追加到串行链尾部（原子写不能并发）；链上失败被吞掉，不阻塞后续写入。 */
 function scheduleManifestWrite(endedAt: number | null): Promise<void> {
 	manifestWriteChain = manifestWriteChain
 		.then(() => writeManifest(endedAt))
@@ -129,6 +133,7 @@ function scheduleManifestWrite(endedAt: number | null): Promise<void> {
 	return manifestWriteChain
 }
 
+/** 当前会话快照整体落盘 manifest.json（tmp+rename）；无活动会话时 no-op。 */
 async function writeManifest(endedAt: number | null): Promise<void> {
 	if (!activeDir) return
 	const manifest: RrwebManifest = {
@@ -337,6 +342,7 @@ export function recordRrwebActivation(tabId: string): void {
 	void scheduleManifestWrite(null)
 }
 
+/** 给等待加时限：超时不取消原任务，只让等待方先拿到 undefined——停止流程不被卡死。 */
 function withDeadline<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
 	let timer: ReturnType<typeof setTimeout>
 	const deadline = new Promise<undefined>((resolve) => {
@@ -396,6 +402,7 @@ export async function stopRrwebRecording(): Promise<RrwebRecordingSummary> {
 			(tab) =>
 				new Promise<void>((resolve) => {
 					let settled = false
+					/** 收尾唯一出口：'close' 事件、end 抛错、3s 兜底超时三者先到者生效，其余忽略。 */
 					const done = (): void => {
 						if (!settled) {
 							settled = true

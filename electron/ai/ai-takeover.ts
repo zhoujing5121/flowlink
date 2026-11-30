@@ -159,6 +159,7 @@ let activeAbort: AbortController | null = null
 /** 路由求值阶段的「启动中」标记：activeTakeover 尚未就位前也拒绝二次启动。 */
 let takeoverStarting = false
 
+/** 接管是否进行中（含路由求值阶段的启动窗口）：渲染端据此阻止并发启动。 */
 export function aiTakeoverInProgress(): boolean {
 	return activeTakeover !== null || takeoverStarting
 }
@@ -195,6 +196,7 @@ async function applyProxyDispatcher(
 	resolveSystemProxy: (url: string) => Promise<string>,
 ): Promise<void> {
 	const undici = await import('undici')
+	/** 按 key 幂等设置全局 dispatcher：相同配置已生效时跳过，避免重复创建 dispatcher。 */
 	const setDispatcher = (key: string, dispatcher: import('undici').Dispatcher): void => {
 		if (proxyDispatcherKey === key) return
 		undici.setGlobalDispatcher(dispatcher)
@@ -232,6 +234,10 @@ async function applyProxyDispatcher(
 	else throw new Error(`Windows returned an unsupported system proxy type: ${type}.`)
 }
 
+/**
+ * 构造接管 agent 专用的模型目录：provider 必须带 baseUrl（来自 config/models.json），
+ * API key 经 FlowLink pi-auth 凭据解析回调注入，模型固定走 openai-completions。
+ */
 function buildModelsCollection(config: TakeoverModelConfig) {
 	if (!config.baseUrl) {
 		throw new Error(
@@ -275,10 +281,12 @@ function buildModelsCollection(config: TakeoverModelConfig) {
 
 const VARIABLE_RE = /\{\{\s*([A-Za-z_]\w*)\s*\}\}/g
 
+/** 文本截断（带省略号）：步骤投影与失败描述的长度兜底。 */
 function truncateText(value: string, max: number): string {
 	return value.length > max ? `${value.slice(0, max - 1)}…` : value
 }
 
+/** 模板变量渲染的安全包装：renderTemplateValue 抛错（缺失变量等）时回退原模板文本。 */
 function safeRender(value: string, vars: Record<string, string>): string {
 	try {
 		return renderTemplateValue(value, vars)
@@ -287,6 +295,7 @@ function safeRender(value: string, vars: Record<string, string>): string {
 	}
 }
 
+/** 渲染步骤值并替换 secret 占位：secret 变量不展开为明文，改写为 fillSecret 指令（SDK 经 sensitiveData 通道注值）。 */
 function renderValue(value: string, vars: Record<string, string>, secrets: Set<string>): string {
 	const rendered = safeRender(value, vars)
 	return rendered.replace(VARIABLE_RE, (match, name: string) =>
@@ -294,6 +303,7 @@ function renderValue(value: string, vars: Record<string, string>, secrets: Set<s
 	)
 }
 
+/** 元素引用的人类可读描述（tag + 可访问名 + 前 3 个候选定位提示）；无引用时泛指 the page。 */
 function describeTarget(ref: ElementRef | undefined): string {
 	if (!ref) return 'the page'
 	const tag = ref.observed?.tag ?? 'element'
@@ -309,6 +319,7 @@ function describeTarget(ref: ElementRef | undefined): string {
 	return `${tag}${name ? ` "${truncateText(name, 40)}"` : ''}${hints ? ` (${hints})` : ''}`
 }
 
+/** 把步骤 expect 转成任务文本后缀，让 agent 知道每步的业务完成判据。 */
 function expectText(step: Step): string {
 	const expect = (step as { expect?: { kind: string; pattern?: string; to?: string } }).expect
 	if (!expect) return ''
@@ -323,6 +334,11 @@ function expectText(step: Step): string {
  *  投影里给出明确语义（agent 会用真实标签页操作完成）。 */
 const UNSUPPORTED_KINDS = new Set(['upload', 'script'])
 
+/**
+ * 步骤 → agent 任务文本投影：按 kind 给出动作语义（含非 secret 变量渲染、
+ * 标签页操作语义与 page 归属），secret 只出现 fillSecret 指令。
+ * manual 与不可自动化（upload/script）步骤在执行循环里单独拦截，不进此投影语义。
+ */
 function projectStepText(step: Step, vars: Record<string, string>, secrets: Set<string>): string {
 	const label = step.label ? `"${step.label}"` : '(no recorded label)'
 	let detail = ''
@@ -400,6 +416,7 @@ function projectStepText(step: Step, vars: Record<string, string>, secrets: Set<
 /** 从 Flow 证据收集主机名（导航护栏 + secret 域名限定共用）。 */
 function collectHosts(flow: Flow, vars: Record<string, string>): string[] {
 	const hosts = new Set<string>()
+	/** 收录一个 URL 的 host（渲染后解析；模板或非 URL 静默忽略），统一小写去重。 */
 	const addUrl = (raw: string | undefined): void => {
 		if (!raw) return
 		try {
@@ -551,12 +568,17 @@ interface StepRunResult {
 	usage: { totalTokens: number }
 }
 
+/** 失败结果的短描述：优先底层错误文本，否则用 status + 截断输出（写入 step record 与重试上下文）。 */
 function describeRunFailure(result: StepRunResult): string {
 	if (result.error) return result.error
 	const text = (result.text ?? '').trim()
 	return `${result.status}${text ? `: ${truncateText(text, 240)}` : ''}`
 }
 
+/**
+ * AI 接管唯一入口：串行化守卫（运行中或启动中再启动直接抛错），实际主体在
+ * runTakeover；takeoverStarting 覆盖路由求值阶段（activeTakeover 就位前）。
+ */
 export async function startAiTakeover(options: StartAiTakeoverOptions): Promise<void> {
 	if (activeTakeover || takeoverStarting) throw new Error('AI takeover is already running')
 	takeoverStarting = true
@@ -567,6 +589,12 @@ export async function startAiTakeover(options: StartAiTakeoverOptions): Promise<
 	}
 }
 
+/**
+ * 接管主体：分支路由定子序列 → secret 缺失前置检查 → 建 agent 逐步执行
+ * （mark_step_done + typed done 双门槛、单步一败重试、两败按模式降级 free-run
+ * 或交还编排层）→ 写 ai-takeover.json artifact 并回调 onStep/onDone。
+ * 只产生运行时轨迹与 artifact，绝不写回源 Flow（observed 不可变）。
+ */
 async function runTakeover(options: StartAiTakeoverOptions): Promise<void> {
 	const { flow, deps } = options
 	const mode: TakeoverMode = options.mode === 'single' ? 'single' : 'remaining'
@@ -860,6 +888,7 @@ async function runTakeover(options: StartAiTakeoverOptions): Promise<void> {
 				agentStarted = true
 				const result = raw as unknown as StepRunResult
 
+				/** 步骤成功判定：status completed + typed done=true + mark_step_done 已调用（markedEvidence 置位）三者同时成立。 */
 				const succeeded = (res: StepRunResult): boolean =>
 					res.status === 'completed' && res.output?.done === true && !!markedEvidence
 

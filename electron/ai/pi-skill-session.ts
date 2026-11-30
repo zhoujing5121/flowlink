@@ -55,6 +55,7 @@ export function buildReadAllowlist(skills: PiSkillConfig[]): Set<string> {
 	return allowlist;
 }
 
+/** allowlist 比较的归一化：Windows 文件系统大小写不敏感，统一转小写后再比对。 */
 function normalizeRealPath(realPath: string): string {
 	return process.platform === "win32" ? realPath.toLowerCase() : realPath;
 }
@@ -94,6 +95,12 @@ export function createRestrictedReadTool(options: RestrictedReadOptions): ToolDe
 				Type.Number({ description: "Maximum number of lines to read" }),
 			),
 		}),
+		/**
+		 * 受限 read 的执行体：先按 stat/realpath 校验请求路径，再对照 allowlist
+		 * （真实路径集合）放行。拒绝面（目录、二进制、越权路径、预算超限、越界 offset）
+		 * 全部显式报错，绝不静默截断；读取与拒绝都写 pi-skill-read 日志
+		 * （只记真实路径与字符数，不记文件内容）。
+		 */
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			const requested = params.path;
 			try {

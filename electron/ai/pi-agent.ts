@@ -68,6 +68,7 @@ let piWorker: Worker | undefined;
 let nextPiRequestId = 0;
 const pendingPiRequests = new Map<number, PendingPiRequest>();
 
+/** 应用内置 config/ 目录（prompts.json、AGENTS.md、skills/ 的唯一来源根）。 */
 function getConfigDirectory(): string {
   return path.join(app.getAppPath(), "config");
 }
@@ -82,6 +83,7 @@ export function getGenerationSkills(): PiSkillConfig[] {
   return createBuiltInPiConfigSource(getConfigDirectory()).loadSkills();
 }
 
+/** Pi 凭据文件路径：开发期放项目 config/，打包后放 userData——凭据不进应用包。 */
 function getAuthPath(): string {
   // Development: keep the credentials file in the project.
   // Packaged application: keep credentials outside the application bundle.
@@ -90,10 +92,15 @@ function getAuthPath(): string {
     : path.join(getConfigDirectory(), "pi-auth.json");
 }
 
+/** Pi 设置文件（provider/model/thinkingLevel/timeoutMs）路径。 */
 function getSettingsPath(): string {
   return path.join(getConfigDirectory(), "pi-settings.json");
 }
 
+/**
+ * 读取并归一 pi-settings.json：文件缺失用默认值；字段非法或越界逐项回落默认
+ * （thinkingLevel 白名单校验、timeoutMs 钳制在 5s–600s）；JSON 解析失败抛错。
+ */
 function readSettings(): Required<PiSettings> {
   const defaults: Required<PiSettings> = {
     provider: DEFAULT_PROVIDER,
@@ -187,6 +194,7 @@ export function getTakeoverModelConfig(): TakeoverModelConfig {
   return { provider: settings.provider, model: settings.model, baseUrl, apiKey: credential.key };
 }
 
+/** 校验指定 provider 在 pi-auth.json 里已有可用 API key；缺失/非 JSON/占位模板（PASTE_YOUR_）都抛可操作错误。 */
 function validateAuthFile(provider: string): void {
   const authPath = getAuthPath();
 
@@ -245,6 +253,7 @@ export function getPiProxyOptions(): PiProxyOptions {
   return { mode: "environment" };
 }
 
+/** worker 崩溃/退出/超时的统一收尾：拒绝全部挂起请求并重置 piWorker（仅当仍是该 worker，避免误伤新实例）。 */
 function rejectPiWorkerRequests(worker: Worker, error: Error): void {
   if (piWorker !== worker) return;
   piWorker = undefined;
@@ -255,6 +264,10 @@ function rejectPiWorkerRequests(worker: Worker, error: Error): void {
   }
 }
 
+/**
+ * 惰性创建 Pi worker（单例）：空闲时 unref 允许进程退出；message 路由挂起请求，
+ * pending 清空后再次 unref；error/exit 统一走 rejectPiWorkerRequests 收尾。
+ */
 function getPiWorker(): Worker {
   if (piWorker) return piWorker;
 
@@ -295,6 +308,11 @@ function getPiWorker(): Worker {
   return worker;
 }
 
+/**
+ * 响应 worker 的 resolve-proxy 请求：用 Electron session.resolveProxy 解析
+ * Windows 系统代理规则并回传；失败也回传错误文本（worker 侧据此报错）。
+ * worker 已被替换/关闭（piWorker !== worker）时结果静默丢弃。
+ */
 async function resolvePiSystemProxy(
   worker: Worker,
   request: PiWorkerProxyRequest,
@@ -323,6 +341,10 @@ async function resolvePiSystemProxy(
   }
 }
 
+/**
+ * 向 worker 发送 prompt 请求：中心组装 systemPrompt（prompts.json + AGENTS.md 领域知识），
+ * 登记挂起表并设超时看门狗（超时拒绝全部请求并 terminate worker）；发送失败同步清理。
+ */
 function sendPiWorkerRequest(
   prompt: string,
   cwd: string,
@@ -388,6 +410,7 @@ function sendPiWorkerRequest(
   });
 }
 
+/** 发送 prewarm 请求（只建运行时缓存，不发起 provider 请求）；不设用户可见超时，崩溃由 worker error/exit 回调收尾。 */
 function sendPiWorkerPrewarm(
   settings: Required<PiSettings>,
 ): Promise<PiWorkerResponse> {
@@ -436,6 +459,7 @@ export async function prewarmPi(): Promise<void> {
   }
 }
 
+/** 停止 Pi worker：拒绝全部挂起请求并 terminate（FlowLink 关闭时调用）。 */
 export function disposePiWorker(reason = "Pi worker stopped because FlowLink is closing"): void {
   const worker = piWorker;
   if (!worker) return;
@@ -443,6 +467,7 @@ export function disposePiWorker(reason = "Pi worker stopped because FlowLink is 
   void worker.terminate();
 }
 
+/** 渲染层的 Pi 可用性探测：settings/auth 校验通过即 available；失败以 error 文本返回，不抛出。 */
 export async function piStatus(): Promise<{
   available: boolean;
   integration: "sdk";
@@ -472,6 +497,7 @@ export async function piStatus(): Promise<{
 const TRANSPORT_ERROR_RE =
   /other side closed|socket hang up|ECONNRESET|ECONNREFUSED|EPIPE|fetch failed/i;
 
+/** 超时类错误特征：这类失败不走传输层自动重试（重发只会再等满整个超时）。 */
 function isTimeoutText(text: string): boolean {
   return /timed out|timeout/i.test(text);
 }
@@ -481,6 +507,7 @@ const TRANSPORT_ERROR_MESSAGE =
   "模型请求在传输层被中断（常见原因：本地代理空闲超时约 30 秒掐断了长请求）。" +
   "请调大本地代理的空闲/响应超时（建议 ≥300 秒）后重试。";
 
+/** 单次 prompt 尝试：worker 的响应或抛出的异常统一归一为 PiPromptResult（不向上抛）。 */
 async function sendPiPromptOnce(
   prompt: string,
   cwd: string,
@@ -503,6 +530,11 @@ async function sendPiPromptOnce(
   }
 }
 
+/**
+ * Pi prompt 对上入口：校验输入（空/超 10 万字符拒绝）与凭据、钳制超时，
+ * 传输类失败（非超时）隔 1 秒自动重发同一 prompt 一次，仍失败返回指向
+ * 本地代理空闲超时排查的可操作文案；其余错误原样以 ok:false 返回。
+ */
 export async function runPiPrompt(
   options: PiPromptOptions,
 ): Promise<PiPromptResult> {

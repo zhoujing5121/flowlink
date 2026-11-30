@@ -22,6 +22,7 @@ export class EngineBridge {
 	private readonly pages = new Map<string, Page>()
 	private readonly tabIdsByPage = new WeakMap<Page, string>()
 
+	/** 只保存 userDataDir（cdpPort 读 DevToolsActivePort 用）；CDP 附着延迟到首次使用。 */
 	constructor(private readonly userDataDir: string) {}
 
 	/** 读取 Electron 实际监听的 CDP 端口（remote-debugging-port=0 表示随机） */
@@ -39,6 +40,7 @@ export class EngineBridge {
 		return `http://127.0.0.1:${await this.cdpPort()}`
 	}
 
+	/** 惰性附着 CDP 并缓存连接；连接断开时重建，调用方拿到的 Browser 必然可用。 */
 	private async ensureBrowser(): Promise<Browser> {
 		// CDP 连接断开后不能继续复用；在实际需要页面时再重连，使应用启动
 		// 不必依赖 Playwright 立即附着成功。

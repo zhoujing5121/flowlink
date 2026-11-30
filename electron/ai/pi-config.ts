@@ -79,6 +79,7 @@ function isPathWithin(child: string, parent: string): boolean {
 	return target.startsWith(prefix)
 }
 
+/** 真实路径的存在性与类型探测：stat 失败（不存在/不可达）按不可用处理，不抛错。 */
 function statRealPath(filePath: string): { isFile: boolean; isDirectory: boolean } {
 	// realpath 失败（不存在/不可达）一律按不可用处理。
 	try {
@@ -160,6 +161,7 @@ function parseSkillFrontmatter(raw: string, filePath: string): ParsedFrontmatter
 	return { values }
 }
 
+/** 取 frontmatter 单值键：键缺失返回 undefined；值是多列表时抛错（严格子集不支持多值标量）。 */
 function singleValue(parsed: ParsedFrontmatter, key: string): string | undefined {
 	const list = parsed.values.get(key)
 	if (!list || list.length === 0) return undefined
@@ -169,6 +171,7 @@ function singleValue(parsed: ParsedFrontmatter, key: string): string | undefined
 	return list[0]
 }
 
+/** 校验 Skill name 符合 Pi Agent Skills 规范：小写字母/数字/连字符、长度上限、禁止首尾与连续连字符。 */
 function validateSkillName(name: string, filePath: string): void {
 	if (!/^[a-z0-9-]+$/.test(name)) {
 		throw new Error(`${filePath}: skill name '${name}' is invalid (lowercase a-z, 0-9, hyphens only).`)
@@ -238,6 +241,7 @@ function resolveReferenceFiles(
 /** 递归发现 config/skills 下的 SKILL.md；含 SKILL.md 的目录即 Skill 根，不再下钻。 */
 function discoverSkillFiles(skillsRoot: string): string[] {
 	const found: string[] = []
+	/** 深度优先遍历：隐藏目录与 node_modules 跳过；符号链接条目按真实路径归类（是目录才下钻）。 */
 	const walk = (dir: string): void => {
 		let entries
 		try {
@@ -345,9 +349,11 @@ export function loadBuiltInSkills(skillsRoot: string): PiSkillConfig[] {
 /** 应用内置 config/ 目录的唯一配置来源实现。 */
 export function createBuiltInPiConfigSource(configDir: string): PiConfigSource {
 	return {
+		/** 提示词模板：转发 loadPromptTemplates，文件缺失或格式非法即抛错。 */
 		loadPrompts(): PromptTemplates {
 			return loadPromptTemplates(configDir)
 		},
+		/** config/AGENTS.md 领域知识：文件缺失是合法状态（返回空串），超预算显式失败并点名文件。 */
 		loadAgentsKnowledge(): string {
 			const filePath = join(configDir, 'AGENTS.md')
 			if (!existsSync(filePath)) return ''
@@ -362,6 +368,7 @@ export function createBuiltInPiConfigSource(configDir: string): PiConfigSource {
 			}
 			return content
 		},
+		/** 内置 Skills（config/skills/）：目录缺失返回空数组；发现与校验逻辑见 loadBuiltInSkills。 */
 		loadSkills(): PiSkillConfig[] {
 			return loadBuiltInSkills(join(configDir, 'skills'))
 		},

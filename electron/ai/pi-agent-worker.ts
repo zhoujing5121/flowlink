@@ -1,3 +1,11 @@
+/**
+ * Pi agent 的 worker 线程入口：加载 Pi SDK、按请求组装运行时/代理/资源加载器，
+ * 执行 prompt 并回传 prompt-result。调度、超时与请求登记在主进程侧 pi-agent.ts。
+ *
+ * system 模式的代理解析委托回主进程（resolve-proxy 往返）——Windows 系统代理
+ * 依赖 Electron session.resolveProxy，worker 线程没有该能力。
+ * 生成模式会话的工具白名单与读取预算边界见 pi-skill-session.ts。
+ */
 import { parentPort } from "node:worker_threads";
 import { join } from "node:path";
 
@@ -82,6 +90,7 @@ const pendingProxyResolutions = new Map<
   { resolve: (proxyRules: string) => void; reject: (error: Error) => void }
 >();
 
+/** 懒加载 Pi SDK（进程内单例）：先安装 undici 的全局 fetch 实现，使 setGlobalDispatcher 对 SDK 请求生效。 */
 async function loadPiSdk(): Promise<PiSdk> {
   if (!piSdkPromise) {
     piSdkPromise = (async () => {
@@ -93,6 +102,7 @@ async function loadPiSdk(): Promise<PiSdk> {
   return piSdkPromise;
 }
 
+/** 经 workerPort 向主进程请求 URL 的系统代理规则（resolve-proxy 往返），按 requestId 关联回复。 */
 function requestSystemProxy(url: string): Promise<string> {
   const requestId = ++nextProxyRequestId;
   return new Promise((resolve, reject) => {
@@ -101,12 +111,18 @@ function requestSystemProxy(url: string): Promise<string> {
   });
 }
 
+/**
+ * 为 Pi 的模型请求设置 undici 全局 dispatcher，三态与主进程接管代理一致：
+ * environment（环境变量代理）、explicit（http/https/socks5 URL）、system
+ * （主进程解析出的 Windows 代理路由，只取首条，DIRECT 直连）。
+ */
 async function createProxyDispatcher(
   proxy: PiWorkerPromptRequest["proxy"],
   baseUrl: string,
 ) {
   const { Agent, EnvHttpProxyAgent, ProxyAgent, Socks5ProxyAgent, setGlobalDispatcher } =
     await import("undici");
+  /** 按 key 幂等设置全局 dispatcher：相同配置已生效时跳过，避免重复创建 dispatcher。 */
   const setDispatcher = (
     key: string,
     dispatcher: import("undici").Dispatcher,
@@ -166,6 +182,11 @@ async function createProxyDispatcher(
   throw new Error(`Windows returned an unsupported system proxy type: ${type}.`);
 }
 
+/**
+ * 惰性创建并缓存 Pi 运行时（ModelRuntime + model）：缓存键为 authPath/provider/model，
+ * 配置变化（键不匹配）自然重建；创建失败时清空缓存，下次请求重试。
+ * custom provider 需要模型目录 config/models.json，模型不存在时报可操作错误。
+ */
 async function createRuntime(request: PiRuntimeConfig) {
   const key = `${request.authPath}\0${request.provider}\0${request.model}`;
   if (runtimePromise && runtimeKey === key) return runtimePromise;
@@ -203,6 +224,11 @@ async function createRuntime(request: PiRuntimeConfig) {
   }
 }
 
+/**
+ * 构建会话资源加载器：目录发现全部关闭（extensions/skills/templates/themes/contextFiles），
+ * systemPrompt 由请求携带的 override 注入。生成模式经 skillsOverride 只注入
+ * FlowLink 内置 Skills（noSkills 短路默认发现，skillsOverride 恒被应用）。
+ */
 async function createResourceLoader(
   pi: PiSdk,
   request: PiWorkerPromptRequest,
@@ -233,6 +259,11 @@ async function createResourceLoader(
   return resourceLoader;
 }
 
+/**
+ * 单次 prompt 的完整执行：建运行时、配代理、按模式建会话（文本模式无任何工具；
+ * 生成模式仅暴露受限 read，建会话后断言工具注册表），取最后一条 assistant 文本。
+ * 空文本时把 provider 错误或 stopReason 组装成可操作错误抛出；会话在 finally 释放。
+ */
 async function runPrompt(request: PiWorkerPromptRequest): Promise<string> {
   if (!request.systemPrompt || !request.systemPrompt.trim()) {
     throw new Error("Pi system prompt is missing; check config/prompts.json.");

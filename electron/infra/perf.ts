@@ -7,9 +7,11 @@ import { appLog } from './app-logger.js'
 
 const appStart = Date.now()
 
+/** 为一段关键路径开表：返回的 mark 从本次调用起计时。 */
 export function perf(label: string) {
 	const startedAt = Date.now()
 	return {
+		/** 记录一个边界耗时（开表至此刻），控制台与应用公共日志各写一行。 */
 		mark(name: string): void {
 			const elapsed = Date.now() - startedAt
 			console.log(`[perf] ${label}:${name} +${elapsed}ms`)

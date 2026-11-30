@@ -58,6 +58,7 @@ export function formatTemplate(template: string, values: Record<string, string>)
 	})
 }
 
+/** 校验单个模板字段必须是非空字符串；错误消息携带字段路径（where），供加载方点名缺失模板。 */
 function requireString(value: unknown, where: string): string {
 	if (typeof value !== 'string' || !value.trim()) {
 		throw new Error(`${where} must be a non-empty string.`)
@@ -65,6 +66,7 @@ function requireString(value: unknown, where: string): string {
 	return value
 }
 
+/** 校验 prompts.json 的整体形状并逐字段取出：任何缺失或空模板都抛错并点名字段路径，绝不静默缺省。 */
 function validateTemplates(value: unknown): PromptTemplates {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) {
 		throw new Error('the file must contain a JSON object.')

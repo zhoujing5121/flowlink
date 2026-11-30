@@ -79,6 +79,7 @@ export class TaskStore {
 	private loaded = false
 	private loadPromise?: Promise<void>
 
+	/** 注入 tasks.json 的绝对路径；文件内容延迟到首个读/写操作时才加载。 */
 	constructor(private readonly file: string) {}
 
 	/** 只加载一次，并让并发的首次读取共享同一个 Promise 与数据快照。 */
@@ -105,6 +106,7 @@ export class TaskStore {
 		await this.loadPromise
 	}
 
+	/** 内存快照整体覆盖写回 tasks.json；所有变更方法收口于此，保证磁盘上永远只有完整文件。 */
 	private async persist(): Promise<void> {
 		// 临时文件与目标文件放在同一目录，确保 rename 不跨文件系统；
 		// 读取方因此不会看到只写入一半的任务 JSON。
@@ -115,12 +117,14 @@ export class TaskStore {
 		await rename(tmp, this.file)
 	}
 
+	/** 返回全部任务（按 code 排序）；首次调用触发惰性加载，读失败按空库处理。 */
 	async list(): Promise<Task[]> {
 		await this.ensureLoaded()
 		// 固定排序可让界面渲染和测试结果保持稳定。
 		return [...this.tasks.values()].sort((a, b) => a.code.localeCompare(b.code))
 	}
 
+	/** 列表/概览用的轻量读取：剥掉 recordings 大数组，只保留 recordingCount。 */
 	async listMetadata(): Promise<Array<Omit<Task, 'recordings'> & { recordingCount: number }>> {
 		const tasks = await this.list()
 		return tasks.map(({ recordings, ...task }) => ({

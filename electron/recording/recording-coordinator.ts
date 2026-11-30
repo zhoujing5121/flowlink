@@ -324,6 +324,13 @@ export function createRecordingCoordinator(deps: RecordingCoordinatorDeps): Reco
 		}
 	}
 
+	/**
+	 * recording:start 的实现（RecordingCoordinator.start 背后）：附着 Playwright、
+	 * 建立 rrweb 采集、再启动 recorder 主循环，启动全程可被 Stop 打断（withAbort）。
+	 * 前提：无任何在途录制阶段且引擎就绪，否则抛错；副作用是写入会话状态闭包
+	 * （recPromise/recStartPromise/recordingTabIds 等），启动失败时清理临时捕获
+	 * 目录后原样抛出；Stop 引发的中断转换成 { ok:false, reason:'cancelled' }。
+	 */
 	async function startRecording(opts: RecordingStartOptions): Promise<{ ok: boolean; reason?: string }> {
 		// 拒绝重入，避免共享的录制状态和输出路径被两个会话覆盖。
 		if (recStartPromise || recStopPromise || recPromise) throw new Error('已有录制正在进行')

@@ -29,15 +29,16 @@ interface FlowlinkRrwebWindow {
 const BINDING_POLL_MS = 200
 const BINDING_POLL_TIMES = 25
 
-const w = globalThis as unknown as FlowlinkRrwebWindow
+const rrwebScope = globalThis as unknown as FlowlinkRrwebWindow
 
+/** 真正起录：启动 rrweb record（password 掩码 + 快照瘦身），事件经 __flowlinkRrwebEvent 绑定回传 Node，并注册 __flowlinkRrwebStop 幂等收尾。 */
 function startRecording(tabId: string): void {
 	// 幂等：init script 与主进程 evaluate 可能各触发一次启动路径。
-	if (typeof w.__flowlinkRrwebStop === 'function') return
+	if (typeof rrwebScope.__flowlinkRrwebStop === 'function') return
 	const stop = record({
 		emit: (event) => {
 			try {
-				w.__flowlinkRrwebEvent?.(tabId, event)
+				rrwebScope.__flowlinkRrwebEvent?.(tabId, event)
 			} catch {
 				/* 页面正在销毁：事件丢弃即可 */
 			}
@@ -62,8 +63,8 @@ function startRecording(tabId: string): void {
 			headTitleMutations: true,
 		},
 	})
-	w.__flowlinkRrwebStop = function (): void {
-		delete w.__flowlinkRrwebStop
+	rrwebScope.__flowlinkRrwebStop = function (): void {
+		delete rrwebScope.__flowlinkRrwebStop
 		try {
 			stop?.()
 		} catch {
@@ -72,32 +73,32 @@ function startRecording(tabId: string): void {
 	}
 }
 
-w.__flowlinkRrwebBoot = function (tabId: string): boolean {
+rrwebScope.__flowlinkRrwebBoot = function (tabId: string): boolean {
 	// iframe 内不重复录（主文档的快照与变更观察已覆盖）。
-	if (w.top !== w.self) return false
+	if (rrwebScope.top !== rrwebScope.self) return false
 	if (typeof tabId !== 'string' || !tabId) return false
 	// 已在录（幂等）。
-	if (typeof w.__flowlinkRrwebStop === 'function') return true
-	if (typeof w.__flowlinkRrwebEvent === 'function') {
+	if (typeof rrwebScope.__flowlinkRrwebStop === 'function') return true
+	if (typeof rrwebScope.__flowlinkRrwebEvent === 'function') {
 		startRecording(tabId)
 		return true
 	}
 	// binding 未就绪：自旋等待，就绪即启动。期间再被调用（主进程 evaluate
 	// 重试、init script 重复执行）不另起一份自旋；返回 true 表示「本 tab 的
 	// 启动已被受理」，真正起录由自旋完成（主进程以 __flowlinkRrwebStop 确认）。
-	if (w.__flowlinkRrwebBootPending) return true
-	w.__flowlinkRrwebBootPending = true
+	if (rrwebScope.__flowlinkRrwebBootPending) return true
+	rrwebScope.__flowlinkRrwebBootPending = true
 	let remaining = BINDING_POLL_TIMES
 	const timer = setInterval(() => {
-		if (typeof w.__flowlinkRrwebStop === 'function') {
+		if (typeof rrwebScope.__flowlinkRrwebStop === 'function') {
 			// 自旋期间其它路径已起录：直接收尾。
 			clearInterval(timer)
-			delete w.__flowlinkRrwebBootPending
+			delete rrwebScope.__flowlinkRrwebBootPending
 			return
 		}
-		if (typeof w.__flowlinkRrwebEvent === 'function') {
+		if (typeof rrwebScope.__flowlinkRrwebEvent === 'function') {
 			clearInterval(timer)
-			delete w.__flowlinkRrwebBootPending
+			delete rrwebScope.__flowlinkRrwebBootPending
 			startRecording(tabId)
 			return
 		}
@@ -105,7 +106,7 @@ w.__flowlinkRrwebBoot = function (tabId: string): boolean {
 			// 等满仍未就绪：放弃本次（清 pending，让后续 boot 调用——如主进程
 			// 导航后的重 evaluate——可以重新尝试）。
 			clearInterval(timer)
-			delete w.__flowlinkRrwebBootPending
+			delete rrwebScope.__flowlinkRrwebBootPending
 		}
 	}, BINDING_POLL_MS)
 	return true

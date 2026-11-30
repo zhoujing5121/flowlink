@@ -104,6 +104,7 @@ const PROMPT_CAP = 100_000
 
 /* ---------------- 元素库与投影 ---------------- */
 
+/** 文本截断（带省略号）：元素库摘要与候选值的展示预算兜底。 */
 function truncateText(value: unknown, max: number): string {
 	const text = String(value ?? '')
 	return text.length > max ? `${text.slice(0, Math.max(0, max - 1))}…` : text
@@ -120,6 +121,7 @@ export function elementKey(ref: ElementRef): string {
 	return `${ref.fingerprint?.stableHash ?? ''}\u0000${first?.kind ?? ''}\u0000${value}`
 }
 
+/** 元素库条目单行摘要（libraryLines 直接给模型）：id + tag + 名称 + 首候选定位 + fingerprint 状态 + 首见页面。 */
 function elementSummary(id: string, ref: ElementRef, pageUrl?: string): string {
 	const tag = ref.observed?.tag || 'element'
 	const name = ref.fingerprint?.accessibleName || ref.observed?.text || ref.description || ''
@@ -140,6 +142,10 @@ class LibraryBuilder {
 	private library: ElementLibraryEntry[] = []
 	private byKey = new Map<string, string>()
 
+	/**
+	 * 按元素身份键去重登记：已见元素直接返回其 $ref；新元素分配 eN id 并
+	 * structuredClone 入库。origin 记录元素首见位置（`${flowId}#...`），供步骤级来源推断。
+	 */
 	add(ref: ElementRef, origin: string, pageUrl?: string): { $ref: string } {
 		const key = elementKey(ref)
 		const existing = this.byKey.get(key)
@@ -156,6 +162,7 @@ class LibraryBuilder {
 		return { $ref: id }
 	}
 
+	/** 已登记条目（投影后组装元素库文本与来源推断用）。 */
 	get entries(): ElementLibraryEntry[] {
 		return this.library
 	}
@@ -197,6 +204,10 @@ const STEP_SCALAR_FIELDS: Record<string, string[]> = {
 	closeTab: ['index'],
 }
 
+/**
+ * expect 投影：urlChange/domSignature/download 是纯标量，原样带出；
+ * 带 target 的 expect 把目标替换为 $ref 并登记元素库（origin 指到 expect.target）。
+ */
 function projectExpect(
 	expect: Expect,
 	lib: LibraryBuilder,
@@ -223,6 +234,11 @@ function projectExpect(
 	return out
 }
 
+/**
+ * 单步投影：标量字段按白名单（BASE_FIELDS + STEP_SCALAR_FIELDS）带出，
+ * 元素字段（target/from/to.target/expect.target）替换为 $ref；组步骤递归。
+ * 白名单外字段不投影——模型看不到的字段不会进入输出，避免泄漏与幻觉字段。
+ */
 function projectStep(step: Step, lib: LibraryBuilder, flowId: string): unknown {
 	if (!step || typeof step !== 'object') return step
 	const source = step as unknown as Record<string, unknown>
@@ -289,6 +305,7 @@ export function projectFlows(flows: Flow[]): Projection {
 
 /* ---------------- JSON 提取 ---------------- */
 
+/** 从文本里扫描第一个括号配平的 JSON 对象（字符串感知，忽略字符串内的花括号）：JSON.parse 的兜底。 */
 function firstBalancedObject(text: string): string | undefined {
 	const start = text.indexOf('{')
 	if (start < 0) return undefined
@@ -342,6 +359,11 @@ export function extractJsonObject(text: string): unknown {
 
 /* ---------------- 再水化：唯一允许元素证据进入输出的路径 ---------------- */
 
+/**
+ * 再水化的唯一元素解析入口：只接受恰好为 {"$ref":"eN"} 的对象并从库中
+ * structuredClone 返回；内联元素对象一律拒绝——这是“模型不得改写或捏造
+ * 元素证据”约束的执行点。
+ */
 function resolveRef(
 	value: unknown,
 	byId: Map<string, ElementRef>,
@@ -361,6 +383,7 @@ function resolveRef(
 	)
 }
 
+/** expect 再水化：深克隆后仅把 target 经 resolveRef 换回库引用，其余字段透传。 */
 function rehydrateExpect(
 	expect: unknown,
 	byId: Map<string, ElementRef>,
@@ -395,6 +418,7 @@ export function rehydrateSteps(
 ): Step[] {
 	const byId = new Map(library.map((entry) => [entry.id, entry.ref]))
 	const seenIds = new Set<string>()
+	/** 步骤 id 补齐与去重：缺失时生成 makeId；冲突依次加 -2/-3 后缀（组 id 与步骤 id 共用一个命名空间）。 */
 	const uniqueId = (raw: unknown): string => {
 		const base = typeof raw === 'string' && raw.trim() ? raw.trim() : makeId('step')
 		if (!seenIds.has(base)) {
@@ -410,6 +434,7 @@ export function rehydrateSteps(
 		seenIds.add(next)
 		return next
 	}
+	/** 递归再水化单步：非元素字段深克隆透传，元素字段经 resolveTracked 换库引用；组步骤递归下钻。 */
 	const walk = (value: unknown, where: string): Record<string, unknown> => {
 		if (!value || typeof value !== 'object' || Array.isArray(value)) {
 			throw new Error(`${where}: step must be an object`)
@@ -422,6 +447,7 @@ export function rehydrateSteps(
 		}
 		out.id = uniqueId(source.id)
 		const refIds: string[] = []
+		/** 解析元素引用并登记 refId（经 hooks.onStepRefs 上报）：来源推断需要每步引用过的库 id 集合。 */
 		const resolveTracked = (raw: unknown, at: string): ElementRef => {
 			const record = raw as Record<string, unknown>
 			if (record && typeof record === 'object' && typeof record.$ref === 'string') refIds.push(record.$ref)
@@ -481,6 +507,7 @@ export interface ReanchorEntry {
 	candidates: Candidate[]
 }
 
+/** 候选等价比较（kind + value 序列化一致）：前插时用于避免与既有候选重复。 */
 function sameCandidate(a: Candidate, b: Candidate): boolean {
 	return (
 		a.kind === b.kind &&
@@ -488,6 +515,7 @@ function sameCandidate(a: Candidate, b: Candidate): boolean {
 	)
 }
 
+/** 把新候选按现有最小 score 前插进候选链（保持升序）并去重；无候选链或全部重复时原样返回。 */
 function prependCandidates(ref: ElementRef, extra: Candidate[]): ElementRef {
 	if (!extra.length || !ref.candidates?.length) return ref
 	const head = Math.min(...ref.candidates.map((candidate) => candidate.score))
@@ -508,10 +536,12 @@ function prependCandidates(ref: ElementRef, extra: Candidate[]): ElementRef {
 export function applyReanchor(steps: Step[], entries: ReanchorEntry[]): Step[] {
 	if (!entries.length) return steps
 	const byKey = new Map(entries.map((entry) => [entry.key, entry.candidates]))
+	/** 按元素身份键查重锚定证据：命中即前插候选，未命中原样返回（键跨再水化克隆保持稳定）。 */
 	const reanchorRef = (ref: ElementRef): ElementRef => {
 		const extra = byKey.get(elementKey(ref))
 		return extra ? prependCandidates(ref, extra) : ref
 	}
+	/** 递归遍历步骤树，把四个元素槽位（target/from/to.target/expect.target）逐一带过重锚定。 */
 	const walk = (step: Step): Step => {
 		if (step.kind === 'group') {
 			return { ...step, steps: step.steps.map(walk) }
@@ -552,6 +582,7 @@ export function mergeVariables(
 	piVariableRules?: unknown,
 ): Variable[] {
 	const merged = new Map<string, Variable>()
+	/** 按 name 合并单条变量：首个生效；仅当现值无默认值且新条目为非 secret 默认值时补充默认值。 */
 	const add = (variable: Variable): void => {
 		const existing = merged.get(variable.name)
 		if (!existing) {
@@ -680,12 +711,14 @@ export function deriveVariableActivities(
 	steps: ReadonlyArray<Step>,
 ): Map<string, string[]> {
 	const evidence = new Map<string, Set<string>>()
+	/** 累积使用证据：变量名 → 出现过的顶层分组 id 集合（多处即多选）。 */
 	const noteNames = (names: string[], groupId: string): void => {
 		for (const name of names) {
 			if (!evidence.has(name)) evidence.set(name, new Set())
 			evidence.get(name)!.add(groupId)
 		}
 	}
+	/** 收集单条步骤全部值字段（含断言与 expect）里的模板变量名，归到所属顶层分组。 */
 	const collectStep = (step: Step, groupId: string): void => {
 		const names: string[] = []
 		switch (step.kind) {
@@ -725,6 +758,7 @@ export function deriveVariableActivities(
 		if (step.expect?.kind === 'textChange') names.push(...templateNamesIn(step.expect.to))
 		noteNames(names, groupId)
 	}
+	/** 组内递归：嵌套子组不另立分组 id，全部证据归到顶层 L1 分组。 */
 	const walkGroup = (list: ReadonlyArray<Step>, groupId: string): void => {
 		for (const step of list) {
 			if (step.kind === 'group') walkGroup(step.steps, groupId)
@@ -775,10 +809,12 @@ export function applyActivityDefaults(
 export function collectTemplateRefs(steps: Step[]): { used: Set<string>; defined: Set<string> } {
 	const used = new Set<string>()
 	const defined = new Set<string>()
+	/** 收集一个值字段里的 {{name}} 引用；模板语法非法时 parseTemplate 抛错（生成整体失败，不静默吞）。 */
 	const use = (value: string | undefined): void => {
 		if (value === undefined) return
 		for (const name of parseTemplate(value)) used.add(name)
 	}
+	/** 断言里的文本比较值（text 的 equals/contains、value 的 equals）也参与引用收集。 */
 	const visitAssertion = (assertion: Assertion | undefined): void => {
 		if (!assertion) return
 		if (assertion.kind === 'text') {
@@ -788,6 +824,7 @@ export function collectTemplateRefs(steps: Step[]): { used: Set<string>; defined
 			use(assertion.equals)
 		}
 	}
+	/** 递归遍历步骤：值携带字段收集 used；extract 的 into 记入 defined（运行时变量不算未定义引用）。 */
 	const visit = (step: Step): void => {
 		if (step.kind === 'group') {
 			for (const child of step.steps) visit(child)
@@ -814,6 +851,7 @@ export function collectTemplateRefs(steps: Step[]): { used: Set<string>; defined
 
 /* ---------------- 提示词组装（模板来自 config/prompts.json） ---------------- */
 
+/** 组装自动清洗（mode:'auto'）提示词：单源投影的 metadata/元素库/步骤填入 autoSanitize 模板。 */
 export function buildAutoSanitizePrompt(
 	flow: Flow,
 	projection: Projection,
@@ -827,6 +865,7 @@ export function buildAutoSanitizePrompt(
 	})
 }
 
+/** 会话上下文段：从最近一轮向前保留至多 8 轮，逐轮扣减 CONVERSATION_BUDGET；无内容输出 (none)。 */
 function conversationSection(
 	conversation: Array<{ role: string; text: string }> | undefined,
 ): string {
@@ -848,6 +887,10 @@ function conversationSection(
 	return JSON.stringify(kept)
 }
 
+/**
+ * 组装细化（mode:'refine'）提示词：多源投影 + 用户指令（超 INSTRUCTION_BUDGET 截断并标注）
+ * + 会话段填入 refine 模板；无指令时占位文案触发模板内置的清洗/分组语义。
+ */
 export function buildRefinePrompt(
 	flows: Flow[],
 	projection: Projection,
@@ -892,6 +935,7 @@ function annotateSourceFlowIds(
 		if (!originFlowOf.has(entry.id)) originFlowOf.set(entry.id, entry.origin.split('#')[0])
 	}
 	const ordered: Array<{ step: Record<string, unknown>; source?: string }> = []
+	/** 按执行顺序收集非组步骤（扁平有序列表，供元素投票与向前/向后继承）。 */
 	const visit = (list: Step[]): void => {
 		for (const step of list) {
 			if (step.kind === 'group') visit(step.steps)
@@ -926,6 +970,7 @@ function annotateSourceFlowIds(
 /** assert/condition 缺断言定义时整步丢弃（模型增强步骤非录制证据），返回剩余步骤与风险说明。 */
 export function dropStepsWithoutAssertion(steps: Step[]): { steps: Step[]; dropped: string[] } {
 	const dropped: string[] = []
+	/** 递归过滤：组步骤递归保留；缺断言的 assert/condition 丢弃并记入 dropped（返回为 risk 文案）。 */
 	const visit = (list: Step[]): Step[] => {
 		const out: Step[] = []
 		for (const step of list) {
@@ -961,8 +1006,10 @@ export function normalizeExecutionModes(steps: Step[], decisions: unknown): {
 	risks: string[]
 } {
 	const risks: string[] = []
+	/** 步骤展示名（label 优先，缺省用 id）：风险文案里点名步骤用。 */
 	const labelOf = (step: Step): string => step.label ?? step.id
 	const missing: string[] = []
+	/** 参数守卫主循环：非 manual 类型清除 execution；动作步骤缺失/非法（大小写容错）回落 manual 并聚合 risk。 */
 	const visit = (list: Step[]): void => {
 		for (const step of list) {
 			if (step.kind === 'group') {
@@ -997,6 +1044,7 @@ export function normalizeExecutionModes(steps: Step[], decisions: unknown): {
 	}
 
 	const known = new Set<string>()
+	/** 汇总输出步骤的全部 id（known 集合）：sidecar 判定条目对不上号的降级并入 risks。 */
 	const collect = (list: Step[]): void => {
 		for (const step of list) {
 			if (step.kind === 'group') collect(step.steps)
@@ -1050,6 +1098,7 @@ export function validateGenerationStructure(steps: Step[]): string[] {
 		errors.push(`顶层存在 ${bareCount} 个未分组步骤（顶层必须全部是 L1 业务级分组）`)
 	if (topGroups.length < 2 || topGroups.length > 6)
 		errors.push(`顶层分组数量 ${topGroups.length} 超出契约（L1 业务级分组必须 2–6 个）`)
+	/** 递归校验分组子树：label 必填、targetSystem 类型、空分组、嵌套深度上限，问题逐项记录。 */
 	const visit = (list: Step[], depth: number, where: string): void => {
 		for (let i = 0; i < list.length; i++) {
 			const step = list[i]!
@@ -1072,6 +1121,12 @@ export function validateGenerationStructure(steps: Step[]): string[] {
 	return errors
 }
 
+/**
+ * 细化生成主入口：加载源流程 → 投影 → 组装提示词（auto/refine）→ 调模型 →
+ * 解析 JSON → 再水化 → 容忍清洗（缺断言步骤丢弃）→ 受控重锚定 → 执行方式归一
+ * → 变量合并与参数守卫 → 结构契约校验 → parseFlow(strict)。
+ * 任何阶段失败返回 ok:false 并带 detail（阶段+原因）；源流程永不改动，结果不落盘。
+ */
 export async function generateRefinedFlow(options: GenerateFlowOptions): Promise<GenerateResult> {
 	// 阶段标注：失败时错误对象带 detail（阶段+底层原因），AI 面板直接展示完整文本。
 	let stage = '准备'

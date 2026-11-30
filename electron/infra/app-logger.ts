@@ -22,11 +22,13 @@ const MAX_LOG_BYTES = 5 * 1024 * 1024
 let resolvedFile: string | undefined
 let fileResolved = false
 
+/** 当前生效的最低记录级别（FLOWLINK_LOG_LEVEL；非法或缺省时回退 info）。 */
 function activeLevel(): LogLevel {
 	const raw = process.env.FLOWLINK_LOG_LEVEL
 	return raw === 'debug' || raw === 'warn' || raw === 'error' ? raw : 'info'
 }
 
+/** 月/日/时/分/秒补零到两位（文件名时间戳的固定位宽）。 */
 function pad(value: number): string {
 	return String(value).padStart(2, '0')
 }
@@ -44,6 +46,7 @@ export function startupLogFileName(at: Date = new Date()): string {
 	return `flowlink-${stamp}.log`
 }
 
+/** 解析并缓存日志文件路径（FLOWLINK_LOG_FILE 优先，FLOWLINK_LOG_DIR + 启动名次之）；顺带做 5MB 轮转。解析失败时本次返回 undefined（仅控制台），不缓存以便下次重试。 */
 function logFile(): string | undefined {
 	if (fileResolved) return resolvedFile
 	const explicit = process.env.FLOWLINK_LOG_FILE
@@ -72,6 +75,7 @@ function logFile(): string | undefined {
 	return file
 }
 
+/** 公共日志唯一入口：级别过滤 → 压成单行 → appendFileSync 落盘；达到镜像阈值的行同时进控制台。任何写失败只降级、不抛出。 */
 export function appLog(level: LogLevel, module: string, message: string): void {
 	if (LEVEL_ORDER[level] < LEVEL_ORDER[activeLevel()]) return
 	const line = `${new Date().toISOString()} ${level.toUpperCase().padEnd(5)} [${module}] ${message.replace(/\s+/g, ' ').trim()}`
@@ -88,6 +92,7 @@ export function appLog(level: LogLevel, module: string, message: string): void {
 	}
 }
 
+/** 控制台镜像阈值：FLOWLINK_LOG_MIRROR=all 时 INFO 起镜像，默认仅 WARN+。 */
 function warnLevel(): LogLevel {
 	return process.env.FLOWLINK_LOG_MIRROR === 'all' ? 'info' : 'warn'
 }

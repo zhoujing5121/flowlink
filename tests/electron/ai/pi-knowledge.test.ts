@@ -453,28 +453,56 @@ describe('restricted read tool', () => {
 /* ---------- 调用范围接线（任务 3.5/5.3）：Skills 只在两个生成入口传递 ---------- */
 
 describe('generation-only skills wiring', () => {
-	test('main.ts passes skills only at the pi:generateFlow / pi:repairFlow runPrompt callbacks', async () => {
-		const mainSource = await readFile(join(process.cwd(), 'electron', 'main.ts'), 'utf8')
-		const wired = mainSource.match(/runPrompt: \(prompt, timeoutMs\) => runPiPrompt\(\{[^}]*\}\)/g) ?? []
-		assert.equal(wired.length, 2, 'expected exactly two runPiPrompt callbacks in main.ts')
+	test('skills passes only at the pi:generateFlow / pi:repairFlow runPrompt callbacks', async () => {
+		// 3.7 起 generateFlow/repairFlow 编排移入 ai/flow-generation.ts（D14 预案）：
+		// skills 的两处 runPrompt 接线随之搬入该文件；main.ts 不得再出现任何
+		// skills 接线或原始 Pi prompt 入口。3.8 拆出 register-ai.ts 后此处同步更新。
+		const generationSource = await readFile(join(process.cwd(), 'electron', 'ai', 'flow-generation.ts'), 'utf8')
+		const wired = generationSource.match(/runPrompt: \(prompt, timeoutMs\) => runPiPrompt\(\{[^}]*\}\)/g) ?? []
+		assert.equal(wired.length, 2, 'expected exactly two runPiPrompt callbacks in flow-generation.ts')
 		assert.ok(
 			wired.every((call) => call.includes('skills: getGenerationSkills()')),
 			'both generation callbacks must pass skills: getGenerationSkills()',
 		)
-		// 3.1 起通道名改为 ipc/channels.ts 常量；源码定位的针字符同步改为常量表达式，
-		// 断言意图不变：skills 只出现在两个生成入口的 runPrompt 回调里。
-		const generateFlowIndex = mainSource.indexOf('INVOKE_CHANNELS.pi.generateFlow')
-		const repairFlowIndex = mainSource.indexOf('INVOKE_CHANNELS.pi.repairFlow')
-		const adviceIndex = mainSource.indexOf('INVOKE_CHANNELS.pi.prompt,')
-		assert.ok(generateFlowIndex >= 0 && repairFlowIndex >= 0 && adviceIndex >= 0)
+		// 3.1 起通道名改为 ipc/channels.ts 常量；3.7 起定位针改查 flow-generation.ts
+		// 内的两个生成编排（顺序：generateFlow 在前、repairFlow 在后），意图不变：
+		// skills 只出现在两个生成入口的 runPrompt 回调里。
+		const generateFlowIndex = generationSource.indexOf('async function generateFlow')
+		const repairFlowIndex = generationSource.indexOf('async function repairFlow')
+		assert.ok(generateFlowIndex >= 0 && repairFlowIndex >= 0 && generateFlowIndex < repairFlowIndex)
 		for (const call of wired) {
-			const callIndex = mainSource.indexOf(call)
+			const callIndex = generationSource.indexOf(call)
 			const inGeneration =
 				(callIndex > generateFlowIndex && callIndex < repairFlowIndex) || callIndex > repairFlowIndex
-			assert.ok(inGeneration, 'skills-wired callback must live in a generation handler')
+			assert.ok(inGeneration, 'skills-wired callback must live in a generation function')
 		}
-		const adviceHandler = mainSource.slice(adviceIndex, mainSource.indexOf('INVOKE_CHANNELS.pi.promptTemplates'))
-		assert.ok(!adviceHandler.includes('skills:'), 'advice handler must not pass skills')
+		const mainSource = await readFile(join(process.cwd(), 'electron', 'main.ts'), 'utf8')
+		// 3.8 起 register-ai.ts 是 pi 通道的唯一注册处：必须经 flowGeneration 薄委托
+		// （不得自带 runPiPrompt 或 skills 接线），路由意图不变。
+		const registerAiSource = await readFile(join(process.cwd(), 'electron', 'ipc', 'register-ai.ts'), 'utf8')
+		assert.ok(
+			registerAiSource.includes('flowGeneration.generateFlow') && registerAiSource.includes('flowGeneration.repairFlow'),
+			'register-ai must delegate generation channels through flowGeneration',
+		)
+		assert.ok(
+			!registerAiSource.includes('skills:'),
+			'register-ai must not wire skills (generation entry lives in flow-generation)',
+		)
+		assert.ok(
+			!mainSource.includes('skills: getGenerationSkills()'),
+			'main.ts must not wire skills outside the generation module',
+		)
+		const adviceSource = generationSource.slice(
+			generationSource.indexOf('async function generateFlow'),
+			generationSource.indexOf('async function repairFlow'),
+		)
+		// generateFlow 编排内的两次 runPiPrompt 都带 skills；编排本身不得把
+		// skills 泄露到非 runPrompt 位置（如日志字段或模板）。
+		assert.equal(
+			adviceSource.split('skills: getGenerationSkills()').length - 1,
+			1,
+			'generateFlow orchestration must pass skills exactly once (at its runPrompt)',
+		)
 		// 预热消息不带 skills；worker 仅在 request.skills 存在时进入生成模式
 		const agentSource = await readFile(join(process.cwd(), 'electron', 'ai', 'pi-agent.ts'), 'utf8')
 		const prewarmIndex = agentSource.indexOf('type: "prewarm"')
