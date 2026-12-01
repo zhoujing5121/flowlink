@@ -2220,6 +2220,9 @@
     <script src="panels/process/graph/swimlane-model.js"></script>
     <script src="panels/process/graph/layout.js"></script>
     <script src="workspace/step-format.js"></script>
+    <!-- panels/process/model：组视图推导与 Flow 水合落盘；recording/* 与
+         workspace/layout 在加载期经 UI.require 取用，须排在它们之前 -->
+    <script src="panels/process/model.js"></script>
     <script src="workspace/tabs.js"></script>
     <script src="workspace/layout.js"></script>
     <script src="tasks/service-levels.js"></script>
@@ -2237,6 +2240,15 @@
     <script src="panels/process/canvas/engines/x6.js"></script>
     <script src="panels/process/canvas/scene.js"></script>
     <script src="panels/process/canvas/canvas-api.js"></script>
+    <!-- panels/process 面板与编辑动作：依赖 canvas、recording、workspace/layout，
+         排在其后；app.js 的 Process 页签注册经过渡期别名取 panel.fillProcessPanel -->
+    <script src="panels/process/editing.js"></script>
+    <script src="panels/process/panel.js"></script>
+    <!-- panels/instruction：persist → fields → panel 依赖递增；step-editor（shared-ui，
+          先加载）经命名空间在调用期取用 -->
+    <script src="panels/instruction/instruction-persist.js"></script>
+    <script src="panels/instruction/instruction-fields.js"></script>
+    <script src="panels/instruction/instruction-panel.js"></script>
     <script src="app.js"></script>
     <script src="bridge.js"></script>
   </body>

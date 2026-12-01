@@ -3,17 +3,28 @@
  *
  * 职责边界：被 Process 与 Instruction 两个面板共用的编辑界面，因此放在 shared-ui；
  * 只负责表单与事件到编辑管线的转接，编辑管线本身（字段应用、落盘、回滚）在
- * panels/instruction 与 panels/process。过渡期内这些函数仍在 app.js，经
- * legacy-global 标记引用。
+ * panels/instruction 与 panels/process。过渡期内多数管线函数仍在 app.js，经
+ * legacy-global 标记只保留 nextFlowVariableName（reference 域，仍在 app.js）；
+ * panels/instruction 的字段管线与持久化（4.7 迁出）、panels/process 的
+ * persistProcessFlow / beginGroupSystemEdit、workspace/stepFormat 的 findGroupDeep、
+ * recording 的 beginGroupRecording 经命名空间在调用期取用（本模块先于 workspace、
+ * recording 与 panels 加载，见 design D5 补充的循环依赖约定）。
  * 主要使用方：panels/process（组内加步骤、画布编辑事件）、panels/instruction（插入步骤）。
- * @requires core.namespace, core.dom
+ * @requires core.namespace, core.dom, core.state
  */
 
 "use strict";
 
-/* legacy-global: applyInstructionFieldEdit, beginGroupRecording, beginGroupSystemEdit, beginInlineLabelEdit, currentAssistantItem, executableFlowSteps, findGroupDeep, flushInstructionEdits, instructionEditable, instructionInputValue, instructionStepEntry, nextFlowVariableName, openInstructionStepMenu, persistProcessFlow, renderInstructionDrawer, renderSummaryWorkspace, showInstructionRowError */
+/* legacy-global: nextFlowVariableName */
 (function (UI) {
   const { byId, rowTemplate, escapeHTML } = UI.require(UI.core, "dom", ["byId", "rowTemplate", "escapeHTML"]);
+  const { currentAssistantItem } = UI.require(UI.core, "state", ["currentAssistantItem"]);
+  // 先加载方持有后加载方的命名空间根（design D5 补充的循环依赖约定）：
+  // workspace（stepFormat/layout）、recording（groupRecording）、panels.instruction 的
+  // 字段管线与持久化、panels.process.model / editing 在调用期才解析。
+  const workspaceModules = UI.workspace = UI.workspace || {};
+  const recordingModules = UI.recording = UI.recording || {};
+  const panels = UI.panels = UI.panels || {};
 
   function bindStepEditor() {
     // Instruction 的唯一编辑管道：输入 → 更新 processFlow.steps 内的步骤对象
@@ -22,12 +33,12 @@
     if (!panel) return;
     panel.oninput = (e) => {
       const input = e.target.closest("[data-step-field]");
-      if (input) applyInstructionFieldEdit(input);
+      if (input) panels.instruction.instructionFields.applyInstructionFieldEdit(input);
     };
     panel.onchange = (e) => {
       const input = e.target.closest("[data-step-field]");
       if (!input) return;
-      applyInstructionFieldEdit(input);
+      panels.instruction.instructionFields.applyInstructionFieldEdit(input);
       const field = input.dataset.stepField;
       const row = input.closest(".instruction-step");
       const item = currentAssistantItem();
@@ -47,9 +58,9 @@
         if (containsLabel) containsLabel.hidden = kind !== "text";
         if (
           (kind === "value" || kind === "count") &&
-          !String(instructionInputValue(row, "assertionEquals") ?? "").trim()
+          !String(panels.instruction.instructionFields.instructionInputValue(row, "assertionEquals") ?? "").trim()
         )
-          showInstructionRowError(row, "该断言需要填写期望值后才能保存。");
+          panels.instruction.instructionFields.showInstructionRowError(row, "该断言需要填写期望值后才能保存。");
         return;
       }
       if (
@@ -59,9 +70,9 @@
       ) {
         const fields = row.querySelector(".step-detail-fields");
         if (fields?.dataset.built) {
-          const found = instructionStepEntry(item, row.dataset.stepIndex);
+          const found = panels.instruction.instructionPersist.instructionStepEntry(item, row.dataset.stepIndex);
           if (found)
-            renderInstructionDrawer(fields, item, found.entry, found.flat);
+            panels.instruction.instructionPanel.renderInstructionDrawer(fields, item, found.entry, found.flat);
         }
       }
     };
@@ -69,7 +80,7 @@
       panel.addEventListener("click", (e) => {
         const menuButton = e.target.closest(".instruction-step-menu");
         if (menuButton) {
-          openInstructionStepMenu(menuButton);
+          panels.instruction.instructionPanel.openInstructionStepMenu(menuButton);
           return;
         }
         const rerecord = e.target.closest("[data-instruction-rerecord]");
@@ -77,8 +88,8 @@
           const item = currentAssistantItem();
           const groupId = rerecord.dataset.instructionRerecord;
           if (item && groupId) {
-            void flushInstructionEdits(item); // 重录按磁盘 Flow 回放前缀，先落盘编辑
-            void beginGroupRecording(item, groupId, "replace");
+            void panels.instruction.instructionPersist.flushInstructionEdits(item); // 重录按磁盘 Flow 回放前缀，先落盘编辑
+            void recordingModules.groupRecording.beginGroupRecording(item, groupId, "replace");
           }
           return;
         }
@@ -87,16 +98,16 @@
         if (textEl && item) {
           const row = textEl.closest(".instruction-step");
           const found = row
-            ? instructionStepEntry(item, row.dataset.stepIndex)
+            ? panels.instruction.instructionPersist.instructionStepEntry(item, row.dataset.stepIndex)
             : null;
-          if (found && instructionEditable(item))
-            beginInlineLabelEdit(row, item, found.entry);
+          if (found && panels.instruction.instructionPersist.instructionEditable(item))
+            panels.instruction.instructionPanel.beginInlineLabelEdit(row, item, found.entry);
           return;
         }
         const systemChip = e.target.closest("[data-instruction-system]");
         if (systemChip && item) {
-          if (instructionEditable(item))
-            beginGroupSystemEdit(systemChip, item, systemChip.dataset.instructionSystem);
+          if (panels.instruction.instructionPersist.instructionEditable(item))
+            panels.process.editing.beginGroupSystemEdit(systemChip, item, systemChip.dataset.instructionSystem);
           return;
         }
         const button = e.target.closest("[data-instruction-expand]");
@@ -122,9 +133,9 @@
             const fields = row.querySelector("[data-group-details]");
             fields.hidden = !expanded;
             if (expanded && !fields.dataset.built) {
-              const found = instructionStepEntry(item, row.dataset.stepIndex);
+              const found = panels.instruction.instructionPersist.instructionStepEntry(item, row.dataset.stepIndex);
               if (found)
-                renderInstructionDrawer(fields, item, found.entry, found.flat);
+                panels.instruction.instructionPanel.renderInstructionDrawer(fields, item, found.entry, found.flat);
             }
           });
       });
@@ -133,7 +144,7 @@
   }
 
   function showManualStepEditor(item, groupId, insertAtIndex) {
-    const group = findGroupDeep(item.processFlow?.steps || [], groupId);
+    const group = workspaceModules.stepFormat.findGroupDeep(item.processFlow?.steps || [], groupId);
     if (!group) return;
     // 契约已放宽：condition 可位于组内任意位置，无需钳位/拒绝插入。
     const dialog = rowTemplate("processStepEditorTemplate").cloneNode(true);
@@ -144,7 +155,7 @@
     const form = dialog.querySelector("form");
     const groups = item.processFlow.steps.filter((step) => step.kind === "group");
     // 分支目标 = 同 Flow 内任意已存在步骤（缺省 = 顺序继续）。
-    const stepOptions = executableFlowSteps(item.processFlow.steps)
+    const stepOptions = workspaceModules.stepFormat.executableFlowSteps(item.processFlow.steps)
       .map(
         (step) =>
         `<option value="${escapeHTML(step.id)}">${escapeHTML(
@@ -152,7 +163,7 @@
           )}</option>`,
       )
       .join("");
-    const targetReferences = executableFlowSteps(item.processFlow.steps)
+    const targetReferences = workspaceModules.stepFormat.executableFlowSteps(item.processFlow.steps)
       .map((step, index) => ({ step, index }))
       .filter(({ step }) => step.target)
       .map(({ step, index }) => ({
@@ -253,7 +264,7 @@
     form.onsubmit = async (event) => {
       event.preventDefault();
       // Instruction 抽屉可能有防抖中的编辑：先落盘，避免本表单的失败回滚波及它们。
-      await flushInstructionEdits(item);
+      await panels.instruction.instructionPersist.flushInstructionEdits(item);
       const values = form.elements;
       const kind = values.kind.value;
       const page = group.steps.at(-1)?.page;
@@ -386,9 +397,9 @@
         : insertAtIndex ?? group.steps.length;
       group.steps.splice(insertAt, 0, step);
       try {
-        await persistProcessFlow(item);
+        await panels.process.model.persistProcessFlow(item);
         close();
-        renderSummaryWorkspace();
+        workspaceModules.layout.renderSummaryWorkspace();
       } catch (error) {
         group.steps.splice(insertAt, 1);
         if (item.processFlow.variables && item.processFlow.variables.length > variablesBefore)

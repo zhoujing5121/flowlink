@@ -178,11 +178,16 @@ test('prefixes preserve groups and remove branch targets outside the prefix', ()
 
 test('Process renderer calls the exposed preload API for hydration and edits', async () => {
 	const app = await readFile(join(process.cwd(), 'renderer/app.js'), 'utf8')
+	const model = await readFile(join(process.cwd(), 'renderer/panels/process/model.js'), 'utf8')
+	const panel = await readFile(join(process.cwd(), 'renderer/panels/process/panel.js'), 'utf8')
 	assert.doesNotMatch(app, /\bF\.(?:flow|recording|browser)\./)
-	assert.match(app, /window\.flowlink\.flow\.load\(item\.flowFile\)/)
-	assert.match(app, /window\.flowlink\.flow\.updateSteps\(/)
-	assert.match(app, /showManualStepEditor\(item, addStep\.dataset\.groupAddStep\)/)
-	assert.match(app, /addProcessGroupAfter\(item, addAfter\.dataset\.groupAddAfter\)/)
+	// 水合与落盘在 panels/process/model.js（4.6 迁出）：一律经 UI.host，不直接触碰 window.flowlink
+	assert.match(model, /host\.flow\.load\(item\.flowFile\)/)
+	assert.match(model, /host\.flow\.updateSteps\(/)
+	assert.doesNotMatch(model, /window\.flowlink/)
+	// 画布事件接线在 panels/process/panel.js：手动步骤编辑器与加组按钮的转接保持原样
+	assert.match(panel, /showManualStepEditor\(item, addStep\.dataset\.groupAddStep\)/)
+	assert.match(panel, /addProcessGroupAfter\(item, addAfter\.dataset\.groupAddAfter\)/)
 })
 
 test('AI pane chat stays text-only: attachments are id/name chips and generation goes through pi.generateFlow', async () => {

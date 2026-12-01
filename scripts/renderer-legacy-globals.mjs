@@ -36,7 +36,7 @@ export const classicRendererFiles = [
  */
 export const classicRendererGlobals = {
   "renderer/app.js": ["reference"],
-  "renderer/bridge.js": ["appendAIMessage", "hydrateProcessFlow", "rebuildItemTestFlow"],
+  "renderer/bridge.js": ["appendAIMessage"],
 };
 
 /** 递归列出 renderer/ 下全部 .js 文件（assets/ 除外），路径相对仓库根、正斜杠分隔。 */

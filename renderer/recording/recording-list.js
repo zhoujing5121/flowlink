@@ -4,14 +4,14 @@
  * 职责边界：只管左侧素材列表及其对话框。合并 Flow 时优先读取各录制已持久化的 Flow
  * （经 UI.host.flow / recording）；Refine 表单与 AI 生成属于 ai/，列表只负责转接。
  * 循环依赖：Import → 开始录制属于 recordingControls（在本模块之后加载），经命名空间在调用期解析。
- * 过渡期：Process / Reference / AI 面板仍在 app.js，经 legacy-global 标记引用。
+ * 过渡期：Reference / AI 面板仍在 app.js，经 legacy-global 标记引用。
  * 主要使用方：workspace/layout.js、tasks/profile-drawer.js（loadTaskDetails）。
- * @requires core.namespace, core.dom, core.state, host.hostApi, sharedUi.dialogs, workspace.layout, recording.browserToolbar
+ * @requires core.namespace, core.dom, core.state, host.hostApi, sharedUi.dialogs, workspace.layout, recording.browserToolbar, panels.process.model
  */
 
 "use strict";
 
-/* legacy-global: appendAIMessage, currentAssistantContext, ensureProcessGroups, ensureReferenceFiles, rebuildItemTestFlow, referenceSequence, renderAIPanel */
+/* legacy-global: appendAIMessage, currentAssistantContext, ensureReferenceFiles, referenceSequence, renderAIPanel */
 (function (UI) {
   const { byId, rowTemplate } = UI.require(UI.core, "dom", ["byId", "rowTemplate"]);
   const { appState, recordingSession } = UI.require(UI.core, "state", ["appState", "recordingSession"]);
@@ -20,6 +20,10 @@
   const { updateRecordingActionButton } = UI.require(UI.recording, "browserToolbar", ["updateRecordingActionButton"]);
   const recordingModules = UI.require(UI, "recording");
   const host = UI.require(UI, "host");
+  const { ensureProcessGroups, rebuildItemTestFlow } = UI.require(UI.panels.process, "model", [
+    "ensureProcessGroups",
+    "rebuildItemTestFlow",
+  ]);
 
   function refineSelection(state) {
     // Refine 需要至少一个已分析的录制，且不能混入未分析的录制（与点击处理同一判定）。

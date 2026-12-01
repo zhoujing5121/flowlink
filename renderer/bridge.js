@@ -22,6 +22,11 @@
 	const taskList = UI.require(UI.tasks, 'taskList')
 	// Process 图数据层：graph 目录五个文件共享的聚合命名空间（原 window.FlowGraph）。
 	const FlowGraph = UI.panels.process.graph
+	// Process 模型层（4.6 迁出）：修复回跑后的 Flow 重载与 Test 流重建经此取用。
+	const { hydrateProcessFlow, rebuildItemTestFlow } = UI.require(UI.panels.process, 'model', [
+		'hydrateProcessFlow',
+		'rebuildItemTestFlow',
+	])
 	if (!F) {
 		console.error('[bridge] window.flowlink 不可用——preload 未加载？')
 		return
@@ -450,10 +455,8 @@
 				item.processFlow = null
 				item.processFlowLoaded = false
 				item.processFlowError = ''
-				if (typeof hydrateProcessFlow === 'function') {
-					await hydrateProcessFlow(item)
-					if (typeof rebuildItemTestFlow === 'function') rebuildItemTestFlow(item)
-				}
+				await hydrateProcessFlow(item)
+				rebuildItemTestFlow(item)
 				if (typeof appendAIMessage === 'function') {
 					appendAIMessage(
 						item,

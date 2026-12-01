@@ -7,20 +7,27 @@
  * 两个渲染函数每次返回（含提前 return）都发出 workspace:rendered，宿主据此重新测量
  * 原生浏览器视图的矩形。
  * 循环依赖：recording/ 在本模块之后加载，mountBrowserSurface、bindRecordingList、resetTestBrowser
- * resetTestBrowser 经 UI.recording 命名空间在调用期解析。
- * 过渡期：各结果页签面板与 AI 面板仍在 app.js，经 legacy-global 标记引用。
+ * resetTestBrowser 经 UI.recording 命名空间在调用期解析。panels/process 的 panel 在本模块
+ * 之后加载，renderSummaryWorkspace 经 UI.panels.process 命名空间在调用期调用其 bindProcessMap。
+ * 过渡期：Instruction / Reference / Metric / Test / Record 页签面板与 AI 面板仍在 app.js，
+ * 经 legacy-global 标记引用。
  * 主要使用方：tasks/、recording/、panels/*、ai/。
- * @requires core.namespace, core.events, core.dom, core.state, sharedUi.stepEditor, workspace.tabs
+ * @requires core.namespace, core.events, core.dom, core.state, sharedUi.stepEditor, workspace.tabs, panels.process.model, panels.process.panel, panels.instruction.instructionPersist
  */
 
 "use strict";
 
-/* legacy-global: bindMetricPreferences, bindProcessMap, bindReferenceFiles, bindScreenshotZoom, flushAllInstructionEdits, hydrateProcessFlow, renderAIPanel */
+/* legacy-global: bindMetricPreferences, bindReferenceFiles, bindScreenshotZoom, renderAIPanel */
 (function (UI) {
   const { byId } = UI.require(UI.core, "dom", ["byId"]);
   const { appState, recordingSession, currentAssistantItem } = UI.require(UI.core, "state", ["appState", "recordingSession", "currentAssistantItem"]);
   const tabsRegistry = UI.require(UI.workspace, "tabs");
   const { bindStepEditor } = UI.require(UI.sharedUi, "stepEditor", ["bindStepEditor"]);
+  // panels/process.model 在本模块之前加载（结果页水合用），panel 与 panels/instruction
+  // 在之后加载：持有命名空间根，bindProcessMap（panel）与切换时的编辑冲刷
+  // （instruction.persist.flushAllInstructionEdits）在调用期取属性。
+  const processNamespace = UI.require(UI.panels, "process");
+  const panelsRoot = UI.panels;
   // 循环依赖：recording/ 的各模块在本模块之后加载，只在调用期经命名空间取用。
   const recordingModules = UI.recording || (UI.recording = {});
   const events = UI.require(UI.core, "events");
@@ -137,7 +144,7 @@
     }
     const active = item.resultTab || "Process";
     // 切走标签页/录制项前，冲掉 Instruction 未保存的防抖编辑（best effort）。
-    flushAllInstructionEdits();
+    panelsRoot.instruction.instructionPersist.flushAllInstructionEdits();
     state.view = "analysis";
     if (active === "Test" && state.testBrowserResetKey !== item.id) {
       state.testBrowserResetKey = item.id;
@@ -193,7 +200,7 @@
     bindWorkspaceResize();
     renderAIPanel();
     bindStepEditor();
-    bindProcessMap();
+    processNamespace.panel.bindProcessMap();
     if (
       (active === "Process" || active === "Test" || active === "Instruction") &&
       item?.recordingId &&
@@ -204,7 +211,7 @@
       // Test 标签页也加载已保存 Flow：进度列表分组化需要组名/编号
       // （与 Process 图共用 ensureProcessGroups 视图）；Instruction 的编辑
       // 管线同样挂在 processFlow 上（编辑真落盘的前置条件）。
-      void hydrateProcessFlow(item).then((loaded) => {
+      void processNamespace.model.hydrateProcessFlow(item).then((loaded) => {
         if (
           loaded &&
           currentAssistantItem() === item &&

@@ -239,6 +239,23 @@
     return `${kindText}${target ? ` · ${target}` : ""}`;
   }
 
+  /**
+   * 深度查找分组（嵌套任意层级）。被 Process 编辑（重命名 / targetSystem
+   * 标签）、shared-ui/step-editor（手动步骤与 Instruction 系统 chip）共用。
+   * @param {Array<object>} steps 步骤树（顶层列表）
+   * @param {string} groupId 目标组 id
+   * @returns {object|null} 组步骤对象；找不到为 null
+   */
+  function findGroupDeep(steps, groupId) {
+    for (const step of steps || []) {
+      if (step?.kind !== "group") continue;
+      if (step.id === groupId) return step;
+      const found = findGroupDeep(step.steps, groupId);
+      if (found) return found;
+    }
+    return null;
+  }
+
   UI.workspace = UI.workspace || {};
   UI.workspace.stepFormat = {
     STEP_KIND_TEXT,
@@ -251,5 +268,6 @@
     urlLabel,
     buildGroupsFromSteps,
     processStepLabel,
+    findGroupDeep,
   };
 })(window.FlowLinkUI = window.FlowLinkUI || {});

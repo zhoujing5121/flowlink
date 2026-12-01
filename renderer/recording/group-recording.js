@@ -2,15 +2,15 @@
  * 分组重录与加节点：对流程组做 replace / before / after 三种重录，并把结果写回 Flow。
  *
  * 职责边界：准备阶段用前缀回放把原生浏览器带到目标组之前的状态，再开始捕获；收尾把新步骤
- * 替换或插入原 Flow 并落盘（经 panels/process 的 persistProcessFlow，过渡期仍在 app.js）。
+ * 替换或插入原 Flow 并落盘（经 panels/process/model 的 persistProcessFlow）。
  * beginNodeRecording / finishNodeRecording 是旧的"单节点重录"路径，Electron 下没有调用方。
  * 主要使用方：panels/process、panels/instruction、ai/（经 beginGroupRecording），以及录制收尾。
- * @requires core.namespace, core.dom, core.state, host.hostApi, sharedUi.dialogs, workspace.stepFormat, workspace.layout, recording.browserToolbar, recording.recordingList, recording.recordingControls
+ * @requires core.namespace, core.dom, core.state, host.hostApi, sharedUi.dialogs, workspace.stepFormat, workspace.layout, recording.browserToolbar, recording.recordingList, recording.recordingControls, panels.process.model
  */
 
 "use strict";
 
-/* legacy-global: buildTabGroupsForItem, ensureAssistantData, ensureProcessGroups, locateGroup, persistProcessFlow, rebuildItemTestFlow */
+/* legacy-global: ensureAssistantData */
 (function (UI) {
   const { byId } = UI.require(UI.core, "dom", ["byId"]);
   const { appState, recordingSession, activeBrowserPage, syncBrowserSession, recordingTestURL } = UI.require(UI.core, "state", ["appState", "recordingSession", "activeBrowserPage", "syncBrowserSession", "recordingTestURL"]);
@@ -21,6 +21,19 @@
   const { updateRecordingActionButton } = UI.require(UI.recording, "browserToolbar", ["updateRecordingActionButton"]);
   const { stepDetailToFlowStep } = UI.require(UI.recording, "recordingList", ["stepDetailToFlowStep"]);
   const { startBrowserRecording } = UI.require(UI.recording, "recordingControls", ["startBrowserRecording"]);
+  const {
+    buildTabGroupsForItem,
+    ensureProcessGroups,
+    locateGroup,
+    persistProcessFlow,
+    rebuildItemTestFlow,
+  } = UI.require(UI.panels.process, "model", [
+    "buildTabGroupsForItem",
+    "ensureProcessGroups",
+    "locateGroup",
+    "persistProcessFlow",
+    "rebuildItemTestFlow",
+  ]);
 
   function capturedActionText(action) {
     if (action.type === "navigate") return action.url;

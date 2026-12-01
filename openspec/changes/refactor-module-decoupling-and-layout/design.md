@@ -495,16 +495,16 @@ IPC 契约基线最初从 `preload.ts` 源码提取通道字面量；通道常�
 
 无未决事项。以下在执行期确定并回写本文件：各渲染层模块的最终文件边界（D6 映射为起点）；lint 相关依赖的具体版本与规则选项（以所装版本为准）；CSS 可删除规则的最终清单（走读后交用户确认）。
 
-## 执行期回写：渲染层模块约定（第 4 阶段，2026-11-30 起，随执行回写；截至 4.5）
+## 执行期回写：渲染层模块约定（第 4 阶段，2026-11-30 起，随执行回写；截至 4.7）
 
-以下是对 D5、D6、D7、D13 的执行期补充，依据 4.1–4.5 的实际落地；后续任务（4.6–4.12）沿用。
+以下是对 D5、D6、D7、D13 的执行期补充，依据 4.1–4.7 的实际落地；后续任务（4.8–4.12）沿用。
 
 ### D5 补充：模块形态与过渡机制
 
 - **模块文件形态**：文件头 JSDoc → 脚本顶层 `"use strict"` → IIFE。`"use strict"` 不写在 IIFE 内：文件头 JSDoc 后面紧跟带括号的函数表达式时，eslint-plugin-jsdoc 会把文件头当成该函数的注释并要求 `@param UI`。模块内部的顺序是：加载期依赖（`UI.require`）→ 声明 → 导出 → 加载即执行的语句（宿主事件订阅、顶层事件绑定）。完整约定写在 `renderer/core/namespace.js` 的文件头。
 - **模块名**：相对 `renderer/` 的路径去掉 `.js`、各段转 camelCase（`tasks/profile-drawer.js` → `UI.tasks.profileDrawer`）。文件头用 `@requires` 标签列出加载期依赖的模块名。
 - **`UI.require` 的两种用法**：`UI.require(父命名空间, "模块名", ["导出1"])` 返回只含所列导出的新对象；省略导出清单时返回模块对象本身。后者用于两类情况——只需要整个模块（如 `const host = UI.require(UI, "host")`），以及循环依赖。
-- **循环依赖的约定**：后加载的一方在加载期按名取用先加载的一方；先加载的一方持有后加载一方的命名空间对象，在调用期取属性（`recordingModules.browserToolbar.updateBrowserChrome()`），不走按名解析。
+- **循环依赖的约定**：后加载的一方在加载期按名取用先加载的一方；先加载的一方持有后加载一方的命名空间对象，在调用期取属性（`recordingModules.browserToolbar.updateBrowserChrome()`），不走按名解析。持有的"命名空间对象"可以是根级对象（如 `UI.workspace` / `UI.panels`，用 `= … || {}` 预建）——后加载方创建叶子时挂在同一对象上，先加载方在调用期沿链取属性（shared-ui/step-editor → workspace.stepFormat、panels.process.model/editing，4.6）。
 - **过渡机制**：模块对仍在 app.js 的函数的引用，写在紧贴 IIFE 之前的 `/* legacy-global: 名字, … */` 里；`eslint.config.js` 据此逐文件放行，`scripts/lint-budget.mjs` 校验该标记与文件实际的未定义引用完全一致（多一个、少一个都失败）。经典脚本（app.js、bridge.js）之间的跨文件全局名同样按文件列出并校验（清单在 `scripts/renderer-legacy-globals.mjs`）。app.js 顶部保留一块"过渡期桥接"别名，让未迁出的代码按原名引用已迁出的符号。
 - **页签注册表**：`UI.workspace.tabs.register({ id, fill(panel, item), reset(item) })`（`workspace/tabs.js`）。`fillResultPanel` 经注册表分发；切换页签时的状态复位由 `resetForTabSwitch(item, nextTab)` 调用离开或进入的页签所注册的 `reset`。过渡期六个页签的注册语句在 app.js。
 - **模块间通知**：目前唯一的事件是 `workspace:rendered`，在 renderRecordingWorkspace、renderSummaryWorkspace、renderAIPanel 的每个出口发出，宿主订阅后重新测量原生浏览器视图的矩形。
