@@ -204,9 +204,22 @@
     return true;
   }
 
+  /**
+   * dagre 可用性检测（design D8：vendor 检测由本模块以 isAvailable 暴露，面板只调用它）：
+   * window.__flowlinkDagre 是否具备 layout 与 graphlib。与 layoutGraph 开头的
+   * 防御检查同源，供面板在布局前决定显示明确错误（不提供串行回退视图）。
+   * @returns {boolean} dagre 经 vendor 加载且可用时为 true
+   */
+  function isAvailable() {
+    const dagre = window.__flowlinkDagre;
+    return Boolean(
+      dagre && typeof dagre.layout === "function" && dagre.graphlib,
+    );
+  }
+
   // graph 目录五个文件共享一个聚合命名空间叶子（见 flatten.js 末尾的说明）。
   UI.panels = UI.panels || {};
   UI.panels.process = UI.panels.process || {};
   const graph = (UI.panels.process.graph = UI.panels.process.graph || {});
-  Object.assign(graph, { layoutGraph });
+  Object.assign(graph, { layoutGraph, isAvailable });
 })(window.FlowLinkUI = window.FlowLinkUI || {});

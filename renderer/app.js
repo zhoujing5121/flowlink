@@ -45,6 +45,13 @@ const render = UI.tasks.taskList.render;
 const beginGroupRecording = UI.recording.groupRecording.beginGroupRecording;
 // Process 图数据层：graph 目录五个文件共享的聚合命名空间（原 window.FlowGraph）。
 const FlowGraph = UI.panels.process.graph;
+// Process 画布适配层（design D8）：场景组装在 canvas/scene.js，X6 转换在
+// canvas/engines/x6.js（renderer/ 下唯一接触 X6 的文件）。
+const createProcessCanvas = UI.panels.process.createCanvas;
+const processCanvasAvailable = UI.panels.process.canvas.canvasApi.isAvailable;
+const buildFlowScene = UI.panels.process.canvas.scene.buildFlowScene;
+const buildSwimlaneScene = UI.panels.process.canvas.scene.buildSwimlaneScene;
+const PROCESS_SOURCE_COLORS = UI.panels.process.canvas.scene.SOURCE_COLORS;
 // ---- 过渡期桥接结束 ----
 
 function testStepLabel(step, index) {
@@ -163,643 +170,6 @@ UI.workspace.tabs.register({ id: "Metric", fill: fillMetricPanel });
 UI.workspace.tabs.register({ id: "Test", reset: resetTestExecutionStatus });
 UI.workspace.tabs.register({ id: "Record", fill: fillRecordPanel });
 
-/** Process 图：来源配色（多来源时按 meta.sourceFlows 顺序取色） */
-const PROCESS_SOURCE_COLORS = [
-  "#00884a",
-  "#1e60c7",
-  "#c77c1e",
-  "#7a4fc9",
-  "#0f8a8a",
-];
-
-/** 图节点 → 渲染视图：真实组走 ensureProcessGroups 视图（切分卡经 groupId 指回原组）；
- * 未分组伪组与下钻步骤卡现做（步骤卡的 heading 由调用方按编号映射补码）。 */
-function graphNodeView(node, entries, viewByGroupId) {
-  if (node.type === "group") return viewByGroupId.get(node.groupId || node.id) || null;
-  if (node.type === "ungrouped" || node.type === "step") {
-    const flowSteps = [];
-    for (let i = node.firstIndex; i < node.lastIndex; i++)
-      flowSteps.push(entries[i]?.step);
-    return {
-      id: node.id,
-      name: node.label || "未分组步骤",
-      label: node.label || "未分组步骤",
-      index: -1,
-      start: node.firstIndex,
-      count: flowSteps.length,
-      number: "—",
-      numbering: null,
-      tab: 1,
-      url: "",
-      flowSteps,
-      branchEntries: [],
-      steps: flowSteps.map((step, i) => processStepLabel(step, i)),
-    };
-  }
-  return null;
-}
-
-/** 组卡聚合状态：有失败=红 / 全跳过=灰 / 有通过或运行中=绿，其余不描边 */
-function graphNodeResultStatus(node, entries, resultByStepId) {
-  let pass = false;
-  let fail = false;
-  let running = false;
-  let seen = 0;
-  let skipped = 0;
-  for (let i = node.firstIndex; i < node.lastIndex; i++) {
-    const entry = entries[i];
-    if (!entry) continue;
-    const result = resultByStepId.get(entry.flattenedStepId);
-    if (!result || !result.status || result.status === "pending") continue;
-    seen++;
-    if (result.status === "fail") fail = true;
-    else if (result.status === "running") running = true;
-    else if (result.status === "skip") skipped++;
-    else pass = true;
-  }
-  if (!seen) return "";
-  if (fail) return "fail";
-  if (running || pass) return "pass";
-  if (skipped) return "skip";
-  return "";
-}
-
-/** 边目标是否"被进入"（有任一步骤 pass/fail/running）；哨节点由调用方特判 */
-function graphNodeEntered(node, entries, resultByStepId) {
-  for (let i = node.firstIndex; i < node.lastIndex; i++) {
-    const entry = entries[i];
-    if (!entry) continue;
-    const result = resultByStepId.get(entry.flattenedStepId);
-    if (result && (result.status === "pass" || result.status === "fail" || result.status === "running"))
-      return true;
-  }
-  return false;
-}
-
-/* ============================================================
- * Process 画布 X6 引擎层（refactor-process-canvas-x6）
- *
- * X6 经 dist/renderer-vendor.js 以 window.__flowlinkX6 进入（与 dagre 同模式），
- * 数据层 panels/process/graph/*（flattenFlowSteps/buildGraph/layoutGraph）不变，
- * X6 只消费其节点/边/坐标产出。渲染映射：
- * - 组卡/未分组伪组卡/Start/End 哨/菱形判定 = X6 HTML 节点（foreignObject
- *   承载既有卡片 DOM/CSS；builder 是 data 的纯函数 → 主画布与小地图各自实例化）；
- * - 卡片尺寸仍在布局前实测（隐藏量测宿主），layoutGraph(measure) 机制不变；
- * - 边 = 显式端点 + dagre 折线 vertices + 自定义连接器（回跳/同层为右侧外弓
- *   贝塞尔，与旧 SVG 边层同公式），不用 X6 自动路由；样式与是/否标签走 attrs；
- * - pan/zoom/fit 由 X6 变换引擎承担（translate/zoomTo 矩阵替换手写 world
- *   transform），事件接线保持既有手势（空白拖拽平移、滚轮光标缩放、按钮/键盘）。
- * ============================================================ */
-
-/** 边样式（实线；走过加粗高亮、未走淡化 —— 与旧 .process-edge* CSS 同色值） */
-const PROCESS_EDGE_STYLE = {
-  base: { stroke: "#7d8a92", width: 1.6, marker: "#7d8a92" },
-  taken: { stroke: "#00884a", width: 2.4, marker: "#00884a" },
-  dim: { stroke: "#c3cbd1", width: 1.2, marker: "#c3cbd1" },
-};
-
-let processX6Ready = false;
-function ensureProcessX6() {
-  if (processX6Ready) return true;
-  const X6 = window.__flowlinkX6;
-  if (!X6 || !X6.Graph || !(X6.Shape && X6.Shape.HTML)) return false;
-  X6.Shape.HTML.register({
-    shape: "flow-card",
-    html: (cell) => buildFlowCardElement(cell.getData()),
-  });
-  X6.Shape.HTML.register({
-    shape: "flow-card-container",
-    html: (cell) => buildFlowContainerElement(cell.getData()),
-  });
-  X6.Shape.HTML.register({
-    shape: "flow-sentinel",
-    html: (cell) => buildFlowSentinelElement(cell.getData()),
-  });
-  X6.Shape.HTML.register({
-    shape: "flow-decision",
-    html: (cell) => buildFlowDecisionElement(cell.getData()),
-  });
-  X6.Shape.HTML.register({
-    shape: "flow-lane-task",
-    html: (cell) => buildLaneTaskElement(cell.getData()),
-  });
-  X6.Shape.HTML.register({
-    shape: "flow-lane-label",
-    html: (cell) => buildLaneLabelElement(cell.getData()),
-  });
-  // 回跳/同层边：与旧 SVG 实现同公式的外弓贝塞尔（控制点向右偏 bow）。
-  X6.Graph.registerConnector(
-    "flow-bow",
-    (sourcePoint, targetPoint, routePoints, options) => {
-      const bow = options.bow || 72;
-      const x1 = sourcePoint.x,
-        y1 = sourcePoint.y,
-        x2 = targetPoint.x,
-        y2 = targetPoint.y;
-      return `M ${x1} ${y1} C ${x1 + bow} ${y1}, ${x2 + bow} ${y2}, ${x2} ${y2}`;
-    },
-    true,
-  );
-  // 无 dagre 路由点的前向边：底部中心 → 顶部中心的近似垂直贝塞尔。
-  X6.Graph.registerConnector(
-    "flow-curve",
-    (sourcePoint, targetPoint) => {
-      const sx = sourcePoint.x,
-        sy = sourcePoint.y,
-        tx = targetPoint.x,
-        ty = targetPoint.y;
-      const mid = Math.max(24, (ty - sy) * 0.45);
-      return `M ${sx} ${sy} C ${sx} ${sy + mid}, ${tx} ${ty - mid}, ${tx} ${ty}`;
-    },
-    true,
-  );
-  processX6Ready = true;
-  return true;
-}
-
-/** 每画布一个 X6 Graph（+ MiniMap）：画布 DOM 来自 recordingLayoutTemplate 克隆，
- * 实例挂在 WeakMap 上，重渲染只重建 cells 不重建引擎。 */
-const processCanvasGraphs = new WeakMap();
-function ensureProcessCanvasGraph(canvas) {
-  const existing = processCanvasGraphs.get(canvas);
-  if (existing) return existing;
-  const X6 = window.__flowlinkX6;
-  const graph = new X6.Graph({
-    container: canvas.querySelector(".process-canvas-x6"),
-    autoResize: true,
-    interacting: false,
-    scaling: { min: 0.2, max: 2 },
-  });
-  const entry = { graph, minimap: null, world: null, viewHandler: null };
-  processCanvasGraphs.set(canvas, entry);
-  attachProcessMinimap(canvas, entry);
-  return entry;
-}
-
-/** MiniMap 挂载：对零尺寸宿主初始化会在 zoomToFit 里产出 NaN 矩阵（实测
- * Electron 45），因此只在画布宿主已有尺寸时创建；首次有尺寸的填充时补建。 */
-function attachProcessMinimap(canvas, entry) {
-  if (entry.minimap) return entry.minimap;
-  const host = canvas.querySelector(".process-canvas-x6");
-  if (!host || !host.clientWidth || !host.clientHeight) return null;
-  const X6 = window.__flowlinkX6;
-  entry.minimap = new X6.MiniMap({
-    container: canvas.querySelector(".process-minimap"),
-    width: 176,
-    height: 110,
-    padding: 8,
-  });
-  entry.graph.use(entry.minimap);
-  return entry.minimap;
-}
-
-/** 隐藏量测宿主：卡片在布局前按真实渲染实测（offsetWidth/Height），
- * 与旧实现「先渲染进 world 再量」同源同 CSS，只是量测场移出可视区。 */
-let canvasMeasureHost = null;
-function measureCanvasNodeElement(root) {
-  if (!canvasMeasureHost) {
-    canvasMeasureHost = document.createElement("div");
-    canvasMeasureHost.style.cssText =
-      "position:absolute;left:-100000px;top:0;width:0;height:0;overflow:visible;pointer-events:none;";
-    document.body.appendChild(canvasMeasureHost);
-  }
-  const inner = root.firstElementChild;
-  canvasMeasureHost.appendChild(root);
-  const size = inner
-    ? { width: inner.offsetWidth, height: inner.offsetHeight }
-    : { width: root.offsetWidth, height: root.offsetHeight };
-  root.remove();
-  return size;
-}
-
-/** 组卡 DOM：纯函数按 data 重建（模板克隆），复用既有 .canvas-group 结构/CSS。 */
-function buildFlowCardElement(data) {
-  const root = document.createElement("div");
-  root.className = "flow-node-body";
-  const section = rowTemplate("canvasGroupCardTemplate").cloneNode(true);
-  section.dataset.canvasGroup = data.groupKey;
-  section.classList.toggle("selected", data.selected);
-  if (data.stepCard) section.classList.add("is-step-card");
-  const icon = section.querySelector(".canvas-group-icon");
-  icon.src = groupFaviconUrl(data.url);
-  icon.onerror = () => {
-    icon.src = genericGroupIcon;
-    icon.onerror = null;
-  };
-  const heading = section.querySelector(".canvas-group-heading");
-  heading.dataset.groupSelect = data.groupKey;
-  heading.setAttribute("aria-pressed", String(data.selected));
-  heading.textContent = data.heading;
-  // 分支徽标：该组是某个 condition 的 true/false 目标时说明"何时执行"。
-  const branchBadge = section.querySelector(".canvas-group-branch");
-  branchBadge.hidden = !data.branchText;
-  if (data.branchText) {
-    section.classList.add("branch-target");
-    branchBadge.textContent = data.branchText;
-  }
-  // 来源着色（单来源 = 录制原色不动；多来源 = 按来源上色 + 图例）
-  if (data.borderColor) {
-    section.classList.add("has-source");
-    section.style.borderColor = data.borderColor;
-  }
-  // targetSystem 标签（只读展示；编辑入口在 Instruction 组卡头）
-  if (data.targetSystem) {
-    const chip = document.createElement("span");
-    chip.className = "canvas-group-system";
-    chip.textContent = data.targetSystem;
-    chip.title = "Target system";
-    heading.insertAdjacentElement("afterend", chip);
-  }
-  // 回放态：组卡结果描边（全过=绿、有失败=红、全跳过=灰）
-  if (data.status) section.classList.add("result-" + data.status);
-  section.querySelector(".canvas-group-nodes").replaceChildren(
-    ...(data.rows.length
-      ? data.rows.map((row) => canvasStepNodeFromRow(row))
-      : data.stepCard
-        ? []
-        : [rowTemplate("canvasEmptyStepTemplate").cloneNode(true)]),
-  );
-  root.appendChild(section);
-  return root;
-}
-
-/** 卡内步骤行：按行描述重建。徽标表达步骤来源：REFINED 流程的步骤默认
- * Automation（AI 细化生成）、原始录制默认 Manual；manual_ 前缀 id 与显式
- * execution: manual 始终 Manual（execution 的回放语义不受此展示逻辑影响）。
- * 回放态叠加：状态点 + 结果 chip + AI 徽标（运行时数据，允许 JS 生成）。 */
-function canvasStepNodeFromRow(row) {
-  const step = rowTemplate("canvasStepTemplate").cloneNode(true);
-  step.dataset.canvasStepIndex = row.index;
-  step.querySelector("[data-step-code]").textContent = row.code;
-  step.querySelector("[data-step-text]").textContent = row.text;
-  if (row.condition) step.classList.add("condition-step");
-  const icon = step.querySelector(".execution-mode-icon");
-  icon.setAttribute("aria-label", row.manual ? "Manual" : "Automated");
-  icon.title = row.manual ? "Manual" : "Automated";
-  setIconHidden(icon.querySelector('[data-mode-icon="automated"]'), row.manual);
-  setIconHidden(icon.querySelector('[data-mode-icon="manual"]'), !row.manual);
-  const result = row.result;
-  if (result && result.status && result.status !== "pending") {
-    step.classList.add("status-" + result.status);
-    const dot = document.createElement("span");
-    dot.className = "canvas-step-dot";
-    step.prepend(dot);
-    const chip = document.createElement("span");
-    chip.className = "canvas-step-chip";
-    chip.dataset.chipStatus = result.status;
-    chip.textContent =
-      result.status === "pass"
-        ? "✓"
-        : result.status === "fail"
-          ? "✗"
-          : result.status === "running"
-            ? "…"
-            : "跳过";
-    step.append(chip);
-    if (result.ai) {
-      const ai = document.createElement("span");
-      ai.className = "canvas-step-ai";
-      ai.textContent = "AI";
-      ai.title = "AI takeover completed this step";
-      step.append(ai);
-    }
-  }
-  // Expand 明细行（卡内下一级）：demo 的 canvas-action-list 同款。
-  if (row.details?.length) {
-    const list = document.createElement("div");
-    list.className = "canvas-action-list";
-    for (const detail of row.details) {
-      const actionRow = document.createElement("div");
-      actionRow.className = "canvas-action-row";
-      const code = document.createElement("span");
-      code.textContent = detail.code || "";
-      if (!detail.code) code.hidden = true;
-      const body = document.createElement("div");
-      body.className = "canvas-action-body";
-      body.textContent = detail.text;
-      actionRow.append(code, body);
-      list.appendChild(actionRow);
-    }
-    step.append(list);
-  }
-  return step;
-}
-
-/** 容器卡（外层组卡）DOM：头部 + 空内容区——内层组卡/步骤卡是独立 X6 cell，
- * 布局后落在容器边界内（几何包含；本应用节点不可拖拽，无需 X6 embed）。 */
-function buildFlowContainerElement(data) {
-  const root = document.createElement("div");
-  root.className = "flow-node-body";
-  const section = rowTemplate("canvasGroupContainerTemplate").cloneNode(true);
-  section.dataset.canvasGroup = data.groupKey;
-  section.classList.toggle("selected", data.selected);
-  const icon = section.querySelector(".canvas-group-icon");
-  icon.src = groupFaviconUrl(data.url);
-  icon.onerror = () => {
-    icon.src = genericGroupIcon;
-    icon.onerror = null;
-  };
-  const heading = section.querySelector(".canvas-group-heading");
-  heading.dataset.groupSelect = data.groupKey;
-  heading.setAttribute("aria-pressed", String(data.selected));
-  heading.textContent = data.heading;
-  if (data.targetSystem) {
-    const chip = document.createElement("span");
-    chip.className = "canvas-group-system";
-    chip.textContent = data.targetSystem;
-    chip.title = "Target system";
-    heading.insertAdjacentElement("afterend", chip);
-  }
-  const branchBadge = section.querySelector(".canvas-group-branch");
-  branchBadge.hidden = !data.branchText;
-  if (data.branchText) {
-    section.classList.add("branch-target");
-    branchBadge.textContent = data.branchText;
-  }
-  if (data.status) section.classList.add("result-" + data.status);
-  root.appendChild(section);
-  return root;
-}
-
-/** Start/End 哨节点 DOM（.process-sentinel 药丸样式不变）。 */
-function buildFlowSentinelElement(data) {
-  const root = document.createElement("div");
-  root.className = "flow-node-body";
-  const sentinel = document.createElement("div");
-  sentinel.className = "process-sentinel" + (data.end ? " end" : "");
-  sentinel.dataset.sentinelNode = data.id;
-  sentinel.textContent = data.label;
-  root.appendChild(sentinel);
-  return root;
-}
-
-/** 菱形判定节点 DOM（.process-decision clip-path 菱形样式不变）。 */
-function buildFlowDecisionElement(data) {
-  const root = document.createElement("div");
-  root.className = "flow-node-body";
-  const decision = document.createElement("div");
-  decision.className = "process-decision";
-  decision.dataset.decisionNode = data.id;
-  decision.title = data.label;
-  const text = document.createElement("span");
-  text.textContent = data.label;
-  decision.appendChild(text);
-  if (data.status) decision.classList.add("result-" + data.status);
-  root.appendChild(decision);
-  return root;
-}
-
-/** 泳道任务卡 DOM：heading（编号+名称+执行方式）+ Expand 明细行（模板克隆）。 */
-function buildLaneTaskElement(data) {
-  const root = document.createElement("div");
-  root.className = "flow-node-body";
-  const section = rowTemplate("swimlaneTaskTemplate").cloneNode(true);
-  if (data.groupKey) section.dataset.canvasGroup = data.groupKey;
-  section.classList.toggle("selected", Boolean(data.selected));
-  if (data.manual) section.classList.add("is-manual");
-  if (data.status) section.classList.add("result-" + data.status);
-  section.querySelector("[data-task-code]").textContent = data.code;
-  section.querySelector("[data-task-text]").textContent = data.label;
-  section.title = data.label;
-  const icon = section.querySelector(".execution-mode-icon");
-  icon.setAttribute("aria-label", data.manual ? "Manual" : "Automated");
-  icon.title = data.manual ? "Manual" : "Automated";
-  setIconHidden(icon.querySelector('[data-mode-icon="automated"]'), data.manual);
-  setIconHidden(icon.querySelector('[data-mode-icon="manual"]'), !data.manual);
-  const body = section.querySelector("[data-task-body]");
-  if (data.details?.length) {
-    body.hidden = false;
-    for (const detail of data.details) {
-      const row = rowTemplate("swimlaneDetailTemplate").cloneNode(true);
-      const rowEl = row.firstElementChild;
-      const codeEl = rowEl.querySelector("[data-detail-code]");
-      if (detail.code) {
-        codeEl.hidden = false;
-        codeEl.textContent = detail.code;
-      }
-      rowEl.querySelector("[data-detail-text]").textContent = detail.text;
-      body.appendChild(rowEl);
-    }
-  }
-  root.appendChild(section);
-  return root;
-}
-
-/** 泳道标签 DOM：列头（lane）与阶段带（band）两种形态。 */
-function buildLaneLabelElement(data) {
-  const root = document.createElement("div");
-  root.className = "flow-node-body";
-  const label = rowTemplate(
-    data.band ? "swimlaneBandTemplate" : "swimlaneLaneTemplate",
-  ).cloneNode(true);
-  if (data.band) {
-    label.querySelector("[data-band-title]").textContent = data.title;
-    label.querySelector("[data-band-name]").textContent = data.name;
-    label.title = data.branchLabel
-      ? `分支 · ${data.branchLabel}`
-      : `${data.title} ${data.name}`.trim();
-  } else {
-    label.querySelector("[data-lane-name]").textContent = data.name;
-    label.title = data.name;
-  }
-  root.appendChild(label);
-  return root;
-}
-
-/**
- * X6 边构造（替代旧 SVG 边层 drawProcessGraphEdges）：dagre 坐标已写回节点后
- * 调用，产出 X6 edge 元数据。几何与旧实现逐项对等：
- * - 前向边：起/终点锚定到节点边界（矩形取中心连线交点、判定取菱形顶点），
- *   中间吃 dagre 路由点画折线；标签放在首段中点；
- * - 回跳/同层：从源右缘绕到目标右缘的外弓贝塞尔（自定义连接器）；
- * - 走过的边高亮、未走的边淡化（仅在有回放结果时叠加；标签附"已走/未走"）。
- */
-function buildProcessEdgeCells(graph, overlay) {
-  const rectBoundary = (node, toward) => {
-    const dx = toward.x - node.cx;
-    const dy = toward.y - node.cy;
-    if (!dx && !dy) return { x: node.cx, y: node.cy + node.height / 2 };
-    const scale = Math.min(
-      dx ? node.width / 2 / Math.abs(dx) : Infinity,
-      dy ? node.height / 2 / Math.abs(dy) : Infinity,
-    );
-    return { x: node.cx + dx * scale, y: node.cy + dy * scale };
-  };
-  const decisionVertex = (node, toward) => {
-    const dx = toward.x - node.cx;
-    const dy = toward.y - node.cy;
-    if (Math.abs(dy) >= Math.abs(dx))
-      return {
-        x: node.cx,
-        y: node.cy + (dy >= 0 ? node.height / 2 : -node.height / 2),
-      };
-    return {
-      x: node.cx + (dx >= 0 ? node.width / 2 : -node.width / 2),
-      y: node.cy,
-    };
-  };
-  const forwardEdge = (edge, from, to) =>
-    Array.isArray(edge.points) &&
-    edge.points.length >= 2 &&
-    edge.kind !== "back" &&
-    to.cy > from.cy;
-  // 判断节点两个前向分支的出向分配：横向偏移更大的走侧顶点（右/左），
-  // 更垂直的走底顶点；持平则"是"向下、"否"向右。
-  const decisionExit = new Map();
-  for (const node of graph.nodes) {
-    if (node.type !== "decision") continue;
-    const out = graph.edges.filter((edge) => {
-      if (edge.from !== node.id) return false;
-      const target = graph.nodeById.get(edge.to);
-      return !!target && forwardEdge(edge, node, target);
-    });
-    if (out.length !== 2) continue;
-    const lateralOf = (edge) =>
-      Math.abs((graph.nodeById.get(edge.to)?.cx ?? node.cx) - node.cx);
-    const [first, second] = out;
-    const lateral =
-      lateralOf(first) > lateralOf(second)
-        ? first
-        : lateralOf(second) > lateralOf(first)
-          ? second
-          : first.branch === "false"
-            ? first
-            : second;
-    for (const edge of out) {
-      if (edge !== lateral) decisionExit.set(edge, "down");
-      else {
-        const dx = (graph.nodeById.get(edge.to)?.cx ?? node.cx) - node.cx;
-        decisionExit.set(edge, dx >= 0 ? "right" : "left");
-      }
-    }
-  }
-
-  const cells = [];
-  for (const edge of graph.edges) {
-    const from = graph.nodeById.get(edge.from);
-    const to = graph.nodeById.get(edge.to);
-    if (!from || !to || from.cx === undefined || to.cx === undefined) continue;
-
-    // 回放态：目标被进入 → 高亮；运行结束仍未走 → 淡化
-    let styleKey = "base";
-    let suffix = "";
-    if (overlay.hasResults) {
-      const entered =
-        to.type === "end"
-          ? overlay.runFinished &&
-            graphNodeEntered(from, graph.entries, overlay.resultByStepId)
-          : graphNodeEntered(to, graph.entries, overlay.resultByStepId);
-      if (entered) {
-        styleKey = "taken";
-        suffix = " · 已走";
-      } else if (overlay.runFinished || to.type !== "end") {
-        styleKey = "dim";
-        suffix = " · 未走";
-      }
-    }
-    const style = PROCESS_EDGE_STYLE[styleKey];
-
-    let connector = { name: "normal" };
-    let source;
-    let target;
-    let vertices = [];
-    let labelDistance = 0.5;
-    if (forwardEdge(edge, from, to)) {
-      const inner = edge.points.slice(1, -1);
-      const firstToward = inner[0] || edge.points[edge.points.length - 1];
-      const lastToward = inner[inner.length - 1] || edge.points[0];
-      let src;
-      if (from.type === "decision") {
-        const hint = decisionExit.get(edge);
-        src =
-          hint === "right"
-            ? { x: from.cx + from.width / 2, y: from.cy }
-            : hint === "left"
-              ? { x: from.cx - from.width / 2, y: from.cy }
-              : { x: from.cx, y: from.cy + from.height / 2 };
-      } else {
-        src = rectBoundary(from, firstToward);
-      }
-      const dst =
-        to.type === "decision"
-          ? decisionVertex(to, lastToward)
-          : rectBoundary(to, lastToward);
-      source = src;
-      target = dst;
-      vertices = inner;
-      const after = inner[0] || dst;
-      labelDistance = Math.hypot(after.x - src.x, after.y - src.y) / 2;
-    } else if (edge.kind === "back" || to.cy <= from.cy) {
-      // 回跳/同层：从源右缘绕到目标右缘的外弓虚线（现约定为实线，颜色区分待后续）
-      const x1 = from.cx + from.width / 2;
-      const y1 = from.cy;
-      const x2 = to.cx + to.width / 2;
-      const y2 = to.cy;
-      const bow = 72 + Math.abs(x1 - x2) * 0.25;
-      source = { x: x1, y: y1 };
-      target = { x: x2, y: y2 };
-      connector = { name: "flow-bow", args: { bow } };
-    } else {
-      source = { x: from.cx, y: from.cy + from.height / 2 };
-      target = { x: to.cx, y: to.cy - to.height / 2 };
-      connector = { name: "flow-curve" };
-    }
-
-    const cell = {
-      shape: "edge",
-      zIndex: 0,
-      source,
-      target,
-      vertices,
-      connector,
-      attrs: {
-        line: {
-          stroke: style.stroke,
-          strokeWidth: style.width,
-          fill: "none",
-          targetMarker: {
-            name: "block",
-            size: 7,
-            fill: style.marker,
-            stroke: style.marker,
-          },
-        },
-      },
-    };
-    if (edge.label) {
-      const no = edge.branch === "false";
-      const dim = styleKey === "dim";
-      cell.labels = [
-        {
-          position: { distance: labelDistance },
-          attrs: {
-            label: {
-              text: edge.label + (overlay.hasResults ? suffix : ""),
-              fill: dim ? "#98a2a9" : no ? "#8a4b00" : "#005c33",
-              fontSize: 11,
-              fontWeight: "700",
-              textAnchor: "middle",
-              textVerticalAnchor: "middle",
-              pointerEvents: "none",
-            },
-            body: {
-              fill: "#fff",
-              stroke: dim ? "#c3cbd1" : no ? "#c77c1e" : "#00884a",
-              strokeWidth: 1,
-              rx: 8,
-              ry: 8,
-              ref: "label",
-              refWidth: 1,
-              refHeight: 1,
-            },
-          },
-        },
-      ];
-    }
-    cells.push(cell);
-  }
-  return cells;
-}
 
 /* ============================================================
  * Process 双视图（add-swimlane-and-level-views）：
@@ -809,15 +179,6 @@ function buildProcessEdgeCells(graph, overlay) {
  * L1、默认「下一级」）；双击分组卡下钻一级，面包屑返回；视图切换重置下钻。
  * ============================================================ */
 
-/** 递归数叶步骤（组的扁平跨度；与 graph/flatten.js 的 countExecutable 同义）。 */
-function countFlowLeaves(list) {
-  let n = 0;
-  for (const step of list || []) {
-    if (step && step.kind === "group") n += countFlowLeaves(step.steps);
-    else n += 1;
-  }
-  return n;
-}
 
 /** Process 视图状态解析（含下钻链守卫：任一 hop 失效即重置）。 */
 function resolveProcessViewState(item, flow) {
@@ -965,241 +326,6 @@ function fillProcessToolbar(canvas, item, state) {
   }
 }
 
-/** 泳道任务卡渲染数据（测量与正式填充共用）。 */
-function swimlaneTaskData(task, item, laneEntries, resultByStepId, expanded) {
-  const manual =
-    task.type === "step" &&
-    (task.step?.execution === "manual" ||
-      String(task.step?.id || "").startsWith("manual_") ||
-      item?.summary !== true);
-  let details = null;
-  if (expanded) {
-    if (task.type === "group" && task.children?.length) {
-      details = task.children.map((child) => ({
-        code: child.code,
-        text: child.label,
-      }));
-    } else if (task.type === "step") {
-      const text = stepDetailText(item, task.firstIndex);
-      if (text) details = [{ code: "", text }];
-    }
-  }
-  return {
-    groupKey: task.groupKey || "",
-    selected: Boolean(task.groupKey && item?.selectedGroup === task.groupKey),
-    code: task.code,
-    label: task.label,
-    manual,
-    status: graphNodeResultStatus(task, laneEntries, resultByStepId),
-    details,
-  };
-}
-
-/** 泳道 X6 cells：背景列条 + 列头/阶段带标签 + 任务卡 + Start/End + 顺序/分支边。 */
-function buildSwimlaneCells(lane, overlay, item, state) {
-  const cells = [];
-  const colX = (index) => lane.laneLeft + index * lane.columnWidth;
-  const taskById = new Map(lane.tasks.map((task) => [task.id, task]));
-
-  lane.columns.forEach((column, index) => {
-    cells.push({
-      shape: "rect",
-      zIndex: 0,
-      x: colX(index),
-      y: lane.headerHeight,
-      width: lane.columnWidth,
-      height: Math.max(0, lane.worldHeight - lane.headerHeight),
-      attrs: {
-        body: {
-          fill: index % 2 ? "#ffffff" : "#f8fbfa",
-          stroke: "#e0e7e4",
-          strokeWidth: 1,
-        },
-      },
-    });
-    cells.push({
-      shape: "flow-lane-label",
-      zIndex: 2,
-      x: colX(index),
-      y: 0,
-      width: lane.columnWidth,
-      height: lane.headerHeight,
-      data: { name: column.name },
-    });
-  });
-  for (const band of lane.bands) {
-    cells.push({
-      shape: "flow-lane-label",
-      zIndex: 2,
-      x: 8,
-      y: band.top,
-      width: lane.laneLeft - 16,
-      height: Math.max(24, band.bottom - band.top),
-      data: {
-        band: true,
-        title: band.title,
-        name: band.name,
-        branchLabel: band.branchLabel,
-      },
-    });
-  }
-  for (const task of lane.tasks) {
-    cells.push({
-      shape: "flow-lane-task",
-      zIndex: 2,
-      x: task.x,
-      y: task.y,
-      width: task.width,
-      height: task.height,
-      data: swimlaneTaskData(
-        task,
-        item,
-        lane.entries,
-        overlay.resultByStepId,
-        state.expanded,
-      ),
-    });
-  }
-
-  const edgeStyleOf = (toTask) => {
-    if (!overlay.hasResults) return PROCESS_EDGE_STYLE.base;
-    const entered = graphNodeEntered(toTask, lane.entries, overlay.resultByStepId);
-    return entered ? PROCESS_EDGE_STYLE.taken : PROCESS_EDGE_STYLE.dim;
-  };
-  const pushLaneEdge = (source, target, label, branch, style, vertices, connector) => {
-    const cell = {
-      shape: "edge",
-      zIndex: 1,
-      source,
-      target,
-      vertices: vertices || [],
-      connector: connector || { name: "normal" },
-      attrs: {
-        line: {
-          stroke: style.stroke,
-          strokeWidth: style.width,
-          fill: "none",
-          targetMarker: {
-            name: "block",
-            size: 7,
-            fill: style.marker,
-            stroke: style.marker,
-          },
-        },
-      },
-    };
-    if (label) {
-      const no = branch === "false";
-      const dim = style === PROCESS_EDGE_STYLE.dim;
-      cell.labels = [
-        {
-          attrs: {
-            label: {
-              text: label,
-              fill: dim ? "#98a2a9" : no ? "#8a4b00" : "#005c33",
-              fontSize: 11,
-              fontWeight: "700",
-              textAnchor: "middle",
-              textVerticalAnchor: "middle",
-              pointerEvents: "none",
-            },
-            body: {
-              fill: "#fff",
-              stroke: dim ? "#c3cbd1" : no ? "#c77c1e" : "#00884a",
-              strokeWidth: 1,
-              rx: 8,
-              ry: 8,
-              ref: "label",
-              refWidth: 1,
-              refHeight: 1,
-            },
-          },
-        },
-      ];
-    }
-    cells.push(cell);
-  };
-  const laneEdge = (from, to, label, branch) => {
-    const style = edgeStyleOf(to);
-    const bottomOf = (task) => ({ x: task.x + task.width / 2, y: task.y + task.height });
-    const topOf = (task) => ({ x: task.x + task.width / 2, y: task.y });
-    const source = bottomOf(from);
-    const target = topOf(to);
-    if (target.y > source.y) {
-      const mid = source.y + Math.max(20, (target.y - source.y) / 2);
-      pushLaneEdge(source, target, label, branch, style, [
-        { x: source.x, y: mid },
-        { x: target.x, y: mid },
-      ]);
-    } else {
-      // 回跳：从源右缘绕到目标右缘的外弓（与 Flow 视图回跳边同形态）
-      const bow = 72 + Math.abs(source.x - target.x) * 0.25;
-      pushLaneEdge(
-        { x: from.x + from.width, y: from.y + from.height / 2 },
-        { x: to.x + to.width, y: to.y + to.height / 2 },
-        label,
-        branch,
-        style,
-        null,
-        { name: "flow-bow", args: { bow } },
-      );
-    }
-  };
-  for (const edge of lane.edges) {
-    const from = taskById.get(edge.from);
-    const to = taskById.get(edge.to);
-    if (from && to) laneEdge(from, to, edge.label, edge.branch);
-  }
-  const ordered = [...lane.tasks].sort((a, b) => a.firstIndex - b.firstIndex);
-  if (ordered.length) {
-    const first = ordered[0];
-    const last = ordered[ordered.length - 1];
-    const startStyle = overlay.hasResults
-      ? graphNodeEntered(first, lane.entries, overlay.resultByStepId)
-        ? PROCESS_EDGE_STYLE.taken
-        : PROCESS_EDGE_STYLE.dim
-      : PROCESS_EDGE_STYLE.base;
-    pushLaneEdge(
-      { x: lane.start.x, y: lane.start.y + 17 },
-      { x: first.x + first.width / 2, y: first.y },
-      null,
-      null,
-      startStyle,
-      [{ x: lane.start.x, y: first.y - 24 }],
-    );
-    const endEntered =
-      overlay.hasResults &&
-      overlay.runFinished &&
-      graphNodeEntered(last, lane.entries, overlay.resultByStepId);
-    pushLaneEdge(
-      { x: last.x + last.width / 2, y: last.y + last.height },
-      { x: lane.end.x, y: lane.end.y - 17 },
-      null,
-      null,
-      endEntered ? PROCESS_EDGE_STYLE.taken : PROCESS_EDGE_STYLE.base,
-      [{ x: lane.end.x, y: last.y + last.height + 24 }],
-    );
-  }
-  cells.push({
-    shape: "flow-sentinel",
-    zIndex: 2,
-    x: lane.start.x - 44,
-    y: lane.start.y - 17,
-    width: 88,
-    height: 34,
-    data: { id: "__swim_start", end: false, label: "START" },
-  });
-  cells.push({
-    shape: "flow-sentinel",
-    zIndex: 2,
-    x: lane.end.x - 44,
-    y: lane.end.y - 17,
-    width: 88,
-    height: 34,
-    data: { id: "__swim_end", end: true, label: "END" },
-  });
-  return cells;
-}
 
 function fillProcessPanel(panel, item) {
   const canvas = panel.querySelector(".process-canvas");
@@ -1213,7 +339,8 @@ function fillProcessPanel(panel, item) {
   const flow = item?.processFlow;
 
   // 图模式依赖 dagre + X6（vendor 脚本）：缺失时显示明确错误而非白屏；不提供串行回退。
-  const engineReady = Boolean(window.__flowlinkDagre) && ensureProcessX6();
+  // 可用性检测分别由 graph/layout.js 与 canvas/engines/x6.js 以 isAvailable 暴露（design D8）。
+  const engineReady = FlowGraph.isAvailable() && processCanvasAvailable();
   if ((flow || groups.length) && !engineReady) {
     error.hidden = false;
     error.textContent =
@@ -1299,14 +426,16 @@ function fillProcessPanel(panel, item) {
     }
   }
 
-  // —— 1. 备节点数据（组卡/容器卡/哨/菱形 → X6 HTML 节点 data；卡片 DOM 复用既有模板） ——
+
+  // —— 画布渲染（design D8）：备数据/布局/边几何在 canvas/scene.js，X6 转换
+  // 与 MiniMap 生命周期在 canvas/engines/x6.js；面板只组装上下文并 render 场景。 ——
   // viewByGroupId 覆盖全部层级：顶层 + 嵌套组（byId 由 ensureProcessGroups 递归构建）。
   const viewByGroupId = new Map([
     ...groups.map((group) => [group.id, group]),
     ...(groups.byId ? [...groups.byId.entries()] : []),
   ]);
-
-  // 来源着色：多来源时按 sourceFlowId 分配色板下标
+  // 来源着色：多来源时按 sourceFlowId 分配色板下标（画布卡片着色与图例共用
+  // 一份顺序；scene.buildFlowScene 内部按同一规则重算，两处保持一致）。
   const sourceOrder = [];
   if (graph && flow?.meta?.sourceFlows?.length) {
     for (const node of graph.nodes) {
@@ -1322,281 +451,25 @@ function fillProcessPanel(panel, item) {
     (flow?.meta?.sourceFlows || []).map((source) => [source.flowId, source]),
   );
 
-  const prepared = new Map(); // node.id → { shape, data, size? }
-  if (graph) {
-    for (const node of graph.nodes) {
-      if (node.type === "start" || node.type === "end") {
-        prepared.set(node.id, {
-          shape: "flow-sentinel",
-          data: { id: node.id, end: node.type === "end", label: node.label },
-        });
-        continue;
-      }
-      if (node.container) {
-        // 容器卡（外层组卡）：只承载头部（编号/名称/URL/targetSystem/分支徽标）；
-        // 内层组卡与直接步骤卡是独立 cell，布局后几何上落在容器边界内。
-        const view = graphNodeView(node, graph.entries, viewByGroupId);
-        if (!view) continue;
-        const branchEntries = view.branchEntries || [];
-        prepared.set(node.id, {
-          shape: "flow-card-container",
-          data: {
-            groupKey: node.id,
-            selected: item.selectedGroup === node.id,
-            heading: view.number + " · " + view.name,
-            url: view.url,
-            targetSystem: node.targetSystem,
-            branchText: branchEntries.length
-              ? "分支 · " +
-                branchEntries
-                  .map(
-                    (entry) =>
-                      `当「${entry.conditionLabel}」为 ${entry.whenTrue ? "是" : "否"} 时执行`,
-                  )
-                  .join("；")
-              : "",
-            status: graphNodeResultStatus(node, graph.entries, resultByStepId),
-          },
-        });
-        continue;
-      }
-      if (node.type === "decision") {
-        // 判断节点（菱形）：契约形态的组尾 condition 提取为独立节点，
-        // 连接两个出向组；组卡不再重复显示该步骤行。
-        prepared.set(node.id, {
-          shape: "flow-decision",
-          data: {
-            id: node.id,
-            label: node.label,
-            status: graphNodeResultStatus(node, graph.entries, resultByStepId),
-          },
-        });
-        continue;
-      }
-      const view = graphNodeView(node, graph.entries, viewByGroupId);
-      if (!view) continue;
-      const groupKey = node.groupId || node.id;
-      const branchEntries = view.branchEntries || [];
-      // 行区间：卡范围 [firstIndex, lastIndex)（扁平叶下标）映射到直接子项
-      //（子项叶跨度与卡范围相交即入选——切分卡只出覆盖段；嵌套子组行显示
-      // 子组编号/标签）。步骤卡（下钻视图）不重复出行，Expand 时出一行
-      // 说明明细；组行在 Expand 时行下展开下一级明细行。
-      const childRows = [];
-      if (node.type === "step") {
-        if (viewState.expanded) {
-          const detailText = stepDetailText(item, node.firstIndex + drillBase);
-          if (detailText)
-            childRows.push({
-              child: node.step,
-              childFirst: node.firstIndex,
-              text: detailText,
-              code: "",
-            });
-        }
-      } else {
-        // 下钻视图的 node 区间是子树相对下标：全局 view.start 折算回子树
-        // 原点再比（row.index/明细在 rows 映射里已 +drillBase 还原全局）。
-        let leaf = (view.start || 0) - drillBase;
-        const flowSteps = view.flowSteps || [];
-        for (let i = 0; i < flowSteps.length; i++) {
-          const child = flowSteps[i];
-          if (!child || typeof child !== "object") continue;
-          const span =
-            child.kind === "group" ? countFlowLeaves(child.steps) : 1;
-          const childFirst = leaf;
-          const childLast = leaf + span;
-          leaf = childLast;
-          if (childLast <= node.firstIndex || childFirst >= node.lastIndex)
-            continue;
-          childRows.push({ child, childFirst, offset: i });
-        }
-      }
-      const colorIndex =
-        sourceOrder.length > 1 && node.sourceFlowId
-          ? sourceOrder.indexOf(node.sourceFlowId)
-          : -1;
-      prepared.set(node.id, {
-        shape: "flow-card",
-        data: {
-          groupKey,
-          selected: item.selectedGroup === groupKey,
-          heading:
-            node.type === "step"
-              ? (viewState.numbering?.get(node.step?.id) || "—") +
-                " · " +
-                (node.label || view.name)
-              : view.number + " · " + view.name,
-          stepCard: node.type === "step",
-          url: view.url,
-          targetSystem: view.targetSystem || "",
-          branchText: branchEntries.length
-            ? "分支 · " +
-              branchEntries
-                .map(
-                  (entry) =>
-                    `当「${entry.conditionLabel}」为 ${entry.whenTrue ? "是" : "否"} 时执行`,
-                )
-                .join("；")
-            : "",
-          borderColor:
-            colorIndex >= 0
-              ? PROCESS_SOURCE_COLORS[
-                  colorIndex % PROCESS_SOURCE_COLORS.length
-                ]
-              : "",
-          status: graphNodeResultStatus(node, graph.entries, resultByStepId),
-          rows: childRows.map(({ child, childFirst, offset, text, code }) => {
-            let details = null;
-            if (viewState.expanded && child && child.kind !== "condition") {
-              if (child.kind === "group") {
-                const lines = (child.steps || [])
-                  .filter((entry) => entry && typeof entry === "object")
-                  .map((entry) => ({
-                    code: viewState.numbering?.get(entry.id) || "",
-                    text: entry.label?.trim() || entry.id,
-                  }));
-                if (lines.length) details = lines;
-              } else {
-                const line = stepDetailText(item, childFirst + drillBase);
-                if (line) details = [{ code: "", text: line }];
-              }
-            }
-            return {
-              index: childFirst + drillBase,
-              code:
-                code ??
-                ((child && viewState.numbering?.get(child.id)) ||
-                  view.number +
-                    "-" +
-                    String((offset ?? 0) + 1).padStart(2, "0")),
-              text:
-                text ??
-                (typeof offset === "number" ? view.steps[offset] : child?.label) ??
-                "",
-              manual:
-                child?.execution === "manual" ||
-                String(child?.id || "").startsWith("manual_") ||
-                item.summary !== true,
-              condition: child?.kind === "condition",
-              result: resultByStepId.get(child?.flattenedStepId),
-              details,
-            };
-          }),
-        },
-      });
-    }
-  }
-
-  // —— 2/3. 布局与填充：Swimlane 视图走自算网格（buildSwimlane 实测卡高）；
-  // Flow 视图走 dagre（隐藏宿主实测卡片尺寸）→ X6 节点/边填充 ——
-  const minimapHost = canvas.querySelector(".process-minimap");
-  const engine = engineReady ? ensureProcessCanvasGraph(canvas) : null;
+  const engine = engineReady ? createProcessCanvas(canvas) : null;
   if (engine) {
-    if (viewState.view === "swimlane") {
-      const laneSource = flow || demoFlow;
-      const lane =
-        laneSource && laneSource.steps?.length
-          ? FlowGraph.buildSwimlane(laneSource, (task) =>
-              measureCanvasNodeElement(
-                buildLaneTaskElement(
-                  swimlaneTaskData(
-                    task,
-                    item,
-                    [],
-                    new Map(),
-                    viewState.expanded,
-                  ),
-                ),
-              ),
-            )
+    const sceneContext = {
+      item,
+      viewState,
+      viewByGroupId,
+      resultByStepId,
+      hasResults,
+      runFinished: hasResults && !item?.testRunning,
+      drillBase,
+    };
+    // 场景为 null（布局失败 / 无内容）时 render 清空画布并隐藏小地图。
+    const scene =
+      viewState.view === "swimlane"
+        ? buildSwimlaneScene(flow || demoFlow, sceneContext)
+        : graph && graph.nodes.length
+          ? buildFlowScene(graph, sceneContext)
           : null;
-      if (lane && lane.tasks.length) {
-        minimapHost.hidden = false;
-        attachProcessMinimap(canvas, engine);
-        engine.graph.fromJSON({
-          cells: buildSwimlaneCells(
-            lane,
-            {
-              resultByStepId,
-              hasResults,
-              runFinished: hasResults && !item?.testRunning,
-            },
-            item,
-            viewState,
-          ),
-        });
-        engine.world = {
-          width: Math.max(1, lane.worldWidth),
-          height: Math.max(1, lane.worldHeight),
-        };
-      } else {
-        engine.graph.fromJSON({ cells: [] });
-        engine.world = null;
-        minimapHost.hidden = true;
-      }
-    } else if (graph && graph.nodes.length) {
-      const laid = FlowGraph.layoutGraph(graph, (node) => {
-        const entry = prepared.get(node.id);
-        if (!entry) return undefined;
-        if (!entry.size) {
-          const builder =
-            entry.shape === "flow-card"
-              ? buildFlowCardElement
-              : entry.shape === "flow-decision"
-                ? buildFlowDecisionElement
-                : buildFlowSentinelElement;
-          entry.size = measureCanvasNodeElement(builder(entry.data));
-        }
-        return entry.size;
-      });
-      if (laid) {
-        const cells = [];
-        for (const node of graph.nodes) {
-          const entry = prepared.get(node.id);
-          // 尺寸取布局后的 node.width/height（layoutGraph 对全部节点写尺寸：
-          // 组卡/菱形来自实测，哨节点来自 SENTINEL_SIZE——measure 回调只覆盖
-          // 组卡/菱形，哨节点 entry 没有 size）。
-          if (!entry || node.left === undefined || node.width === undefined)
-            continue;
-          cells.push({
-            shape: entry.shape,
-            id: node.id,
-            // 容器垫底（0）：边与其同层但后插入画在其上，卡/哨/菱形在最上层。
-            zIndex: node.container ? 0 : 1,
-            x: node.left,
-            y: node.top,
-            width: node.width,
-            height: node.height,
-            data: entry.data,
-          });
-        }
-        // —— 4. 边（含回放态叠加）—— 先亮出小地图容器并确保 MiniMap 已挂载
-        //（需宿主有尺寸，NaN 防护见 attachProcessMinimap）再填充 cells。
-        cells.push(
-          ...buildProcessEdgeCells(graph, {
-            resultByStepId,
-            hasResults,
-            runFinished: hasResults && !item?.testRunning,
-          }),
-        );
-        minimapHost.hidden = false;
-        attachProcessMinimap(canvas, engine);
-        engine.graph.fromJSON({ cells });
-        // 内容尺寸交给 bindProcessMap 的 fit()（与旧 world offset 尺寸同源）
-        engine.world = {
-          width: Math.max(1, graph.worldWidth),
-          height: Math.max(1, graph.worldHeight),
-        };
-      } else {
-        engine.graph.fromJSON({ cells: [] });
-        engine.world = null;
-        minimapHost.hidden = true;
-      }
-    } else {
-      engine.graph.fromJSON({ cells: [] });
-      engine.world = null;
-      minimapHost.hidden = true;
-    }
+    engine.render(scene);
   }
 
   // 来源图例（画布层固定悬浮，不随平移缩放）
@@ -6912,13 +5785,16 @@ function bindProcessMap() {
     item = currentAssistantItem();
   if (!canvas || canvas.hidden || !item) return;
   // 视图引擎：X6 变换承担 pan/zoom/fit（引擎缺失时 fillProcessPanel 已显式
-  // 报错，这里直接退出，画布无交互对象）。
-  const engine =
-    ensureProcessX6() && processCanvasGraphs.get(canvas)
-      ? processCanvasGraphs.get(canvas)
-      : null;
-  const x6graph = engine?.graph || null;
-  if (!x6graph) return;
+  // 报错，这里直接退出，画布无交互对象）。同一画布复用既有引擎实例，
+  // 只更新 onViewChange hooks（engines 内部闭包持有，无需手动解绑旧监听）。
+  const engine = createProcessCanvas(canvas, {
+    onViewChange: () => {
+      const label = canvas.querySelector(".canvas-zoom-label");
+      if (label) label.textContent = Math.round(engine.getZoom() * 100) + "%";
+      placeGroupActions();
+    },
+  });
+  if (!engine) return;
   const placeGroupActions = () => {
     const group = [...canvas.querySelectorAll("[data-canvas-group]")].find(
         (element) => element.dataset.canvasGroup === item.selectedGroup,
@@ -6945,48 +5821,19 @@ function bindProcessMap() {
   };
   let drag = null;
   // 缩放百分比与分组操作条位置跟随 X6 变换（替代旧 paint() 对 world
-  // transform 的同步）：每次 bind 重建 handler，先解绑旧引用。
-  if (engine.viewHandler) {
-    x6graph.off("scale", engine.viewHandler);
-    x6graph.off("translate", engine.viewHandler);
-  }
-  const onViewChange = () => {
-    const label = canvas.querySelector(".canvas-zoom-label");
-    if (label) label.textContent = Math.round(x6graph.zoom() * 100) + "%";
-    placeGroupActions();
-  };
-  engine.viewHandler = onViewChange;
-  x6graph.on("scale", onViewChange);
-  x6graph.on("translate", onViewChange);
+  // transform 的同步）：onViewChange 经 createCanvas 的 hooks 接线。
   const fit = () => {
-    // 与旧实现同公式：内容尺寸来自 dagre 布局产出（fillProcessPanel 写入
-    // engine.world），水平居中、顶部至少 24px、缩放夹在 [0.2, 1]。
-    const world = engine.world;
-    if (!world || !world.width || !world.height) return;
-    let zoom = Math.min(
-      1,
-      (canvas.clientHeight - 64) / world.height,
-      (canvas.clientWidth - 80) / world.width,
-    );
-    zoom = Math.max(0.2, zoom);
-    x6graph.zoomTo(zoom, { absolute: true });
-    x6graph.translate(
-      (canvas.clientWidth - world.width * zoom) / 2,
-      Math.max(24, (canvas.clientHeight - world.height * zoom) / 2),
-    );
+    // 与旧实现同公式：内容尺寸来自布局产出（render 写入引擎内部 world），
+    // 水平居中、顶部至少 24px、缩放夹在 [0.2, 1]。
+    engine.fit();
   };
   const scale = (
     factor,
     cx = canvas.clientWidth / 2,
     cy = canvas.clientHeight / 2,
   ) => {
-    // X6 的 zoom(factor) 不带 absolute 时是「加法」（scale += factor），旧实现的
-    // 乘法语义必须显式换算成绝对目标值再传入，否则放大/缩小都会变大。
-    const target = Math.min(2, Math.max(0.2, x6graph.zoom() * factor));
-    x6graph.zoom(target, {
-      absolute: true,
-      center: { x: cx, y: cy },
-    });
+    // 乘法语义与中心点透传给引擎（加法→绝对值的换算在 engines 内）。
+    engine.zoomBy(factor, cx, cy);
   };
   processCanvasObserver = new ResizeObserver(fit);
   processCanvasObserver.observe(canvas);
@@ -7148,14 +5995,16 @@ function bindProcessMap() {
       )
     )
       return;
-    const t = x6graph.translate();
-    drag = { x: e.clientX, y: e.clientY, ox: t.tx, oy: t.ty };
+    drag = { x: e.clientX, y: e.clientY };
     canvas.setPointerCapture(e.pointerId);
     canvas.classList.add("panning");
   };
   canvas.onpointermove = (e) => {
     if (!drag) return;
-    x6graph.translate(drag.ox + e.clientX - drag.x, drag.oy + e.clientY - drag.y);
+    // 增量平移：每次 move 累加指针位移（与旧的绝对 translate 等价）。
+    engine.panBy(e.clientX - drag.x, e.clientY - drag.y);
+    drag.x = e.clientX;
+    drag.y = e.clientY;
   };
   const end = () => {
     drag = null;

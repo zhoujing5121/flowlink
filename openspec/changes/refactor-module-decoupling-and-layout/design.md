@@ -495,9 +495,9 @@ IPC 契约基线最初从 `preload.ts` 源码提取通道字面量；通道常�
 
 无未决事项。以下在执行期确定并回写本文件：各渲染层模块的最终文件边界（D6 映射为起点）；lint 相关依赖的具体版本与规则选项（以所装版本为准）；CSS 可删除规则的最终清单（走读后交用户确认）。
 
-## 执行期回写：渲染层模块约定（第 4 阶段，2026-11-30 起，随执行回写；截至 4.4）
+## 执行期回写：渲染层模块约定（第 4 阶段，2026-11-30 起，随执行回写；截至 4.5）
 
-以下是对 D5、D6、D7、D13 的执行期补充，依据 4.1–4.4 的实际落地；后续任务（4.5–4.12）沿用。
+以下是对 D5、D6、D7、D13 的执行期补充，依据 4.1–4.5 的实际落地；后续任务（4.6–4.12）沿用。
 
 ### D5 补充：模块形态与过渡机制
 
@@ -509,6 +509,12 @@ IPC 契约基线最初从 `preload.ts` 源码提取通道字面量；通道常�
 - **页签注册表**：`UI.workspace.tabs.register({ id, fill(panel, item), reset(item) })`（`workspace/tabs.js`）。`fillResultPanel` 经注册表分发；切换页签时的状态复位由 `resetForTabSwitch(item, nextTab)` 调用离开或进入的页签所注册的 `reset`。过渡期六个页签的注册语句在 app.js。
 - **模块间通知**：目前唯一的事件是 `workspace:rendered`，在 renderRecordingWorkspace、renderSummaryWorkspace、renderAIPanel 的每个出口发出，宿主订阅后重新测量原生浏览器视图的矩形。
 - **目录级模块（graph 目录，4.4 落地）**：`panels/process/graph/` 的五个文件（flatten、numbering、graph-model、swimlane-model、layout）共享一个命名空间叶子 `UI.panels.process.graph`——六个公共函数（flattenFlowSteps、numberingOf、groupDepthOf、buildGraph、buildSwimlane、layoutGraph）与跨文件内部依赖 countExecutable 直接挂在聚合对象上，沿用拆分前 window.FlowGraph 的形状，消费方调用点零改动。跨文件取用走 `UI.require(UI.panels.process, "graph", […])` 的加载期校验；文件头的 `@requires` 按提供文件列出（如 `panels.process.graph.flatten`）。4.12 的结构测试对该目录按"目录级模块"处理：加载清单逐文件校验，`UI.require` 的导出存在性已由加载期校验保证，模块名 → 命名空间叶子的映射对该目录特判。
+
+### D8 补充：画布适配层的落地形态（4.5）
+
+- 场景模型：`scene = { nodes, edges, world }`。节点 kind 在 D8 六种（card/container/sentinel/decision/laneTask/laneLabel）之外增加 `laneColumn`（泳道列背景，引擎映射为 X6 rect，填充/描边由 data 提供）。边带引擎中性描述：`route`（polyline/bow/curve）、`status`（base/taken/dim）、`sourcePoint/targetPoint/vertices`、可选 `bow` 与 `labelDistance`、`z`（Flow 边 0、泳道边 1）——z 与节点数组顺序共同保证与拆分前逐 cell 的绘制层叠完全一致。
+- 画布实例接口先落 `render(scene)/fit()/zoomBy(factor, cx, cy)/panBy(dx, dy)/getZoom()` 与 `hooks.onViewChange`；panBy 是"空白拖拽平移"手势所需（D8 表未列）。`setRunState/setSelected/setReadOnly/onNodeActivate/onNodeContextMenu/destroy` 暂无调用方（现交互全部经画布根上的 DOM 委托），随 4.6 面板迁入 panels/process 时按需补齐——不为无消费者的接口写死代码。
+- vendor 检测归属（D8 表）：`graph/layout.js` 导出 `isAvailable()`（dagre），`canvas/engines/x6.js` 导出 `isAvailable()`（X6），面板经 `UI.panels.process.createCanvas`（canvas-api）间接取用 X6 侧；`window.__flowlinkX6` 全仓只出现在 engines/x6.js（index.html 的 vendor script 行与注释除外）。
 
 ### D6 补充：已落地的文件边界与状态归属（4.1–4.3）
 

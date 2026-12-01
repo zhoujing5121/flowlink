@@ -2230,6 +2230,13 @@
     <script src="recording/recording-list.js"></script>
     <script src="recording/recording-controls.js"></script>
     <script src="recording/group-recording.js"></script>
+    <!-- panels/process/canvas：适配层（design D8）——node-views 是纯 DOM builder，
+         engines/x6 是 renderer/ 下唯一接触 window.__flowlinkX6 的文件；scene 依赖
+         graph 与 workspace/step-format；面板（app.js）只经 canvas-api 的 createCanvas -->
+    <script src="panels/process/canvas/node-views.js"></script>
+    <script src="panels/process/canvas/engines/x6.js"></script>
+    <script src="panels/process/canvas/scene.js"></script>
+    <script src="panels/process/canvas/canvas-api.js"></script>
     <script src="app.js"></script>
     <script src="bridge.js"></script>
   </body>
