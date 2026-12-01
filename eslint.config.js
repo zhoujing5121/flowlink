@@ -4,6 +4,7 @@
 import globals from "globals";
 import jsdocPlugin from "eslint-plugin-jsdoc";
 import babelParser from "@babel/eslint-parser";
+import { classicRendererGlobals, moduleLegacyGlobals } from "./scripts/renderer-legacy-globals.mjs";
 
 // JSDoc 存在性：覆盖 D11 列出的构造——具名函数、类方法、对象方法、
 // 赋给具名常量的函数表达式/箭头函数。行内匿名回调不要求。
@@ -32,78 +33,22 @@ const jsdocWithTypes = {
   "jsdoc/require-returns-type": "warn",
 };
 
-// 过渡期放行：经典脚本时代跨文件共享的全局名（bridge.js 覆盖 app.js 的顶层函数等）。
-// 63 个名字均已在 renderer/*.js 之一中声明（app.js:32 的 $、app.js:5181–5184 的
-// let 链、其余为 app.js/bridge.js/flow-graph.js 顶层声明），此处仅为 per-file
-// no-undef 的过渡桥接。拆分完成后（4.12）此清单必须归零，由
-// tests/architecture/renderer-structure.test.mjs 守住。
-const legacyRendererGlobals = Object.fromEntries(
-  [
-    "$",
-    "FlowGraph",
-    "activeBrowserPage",
-    "activeFlowKey",
-    "addBrowserPage",
-    "appendAIMessage",
-    "beginGroupRecording",
-    "bindAIDock",
-    "captureBrowserAction",
-    "closeBrowserPage",
-    "closeDrawer",
-    "confirmWorkspaceAction",
-    "createBrowserPage",
-    "createBrowserSurface",
-    "currentFlow",
-    "drawerView",
-    "ensureProcessGroups",
-    "ensureRecordingLayout",
-    "finishBrowserRecording",
-    "finishGroupRecording",
-    "flowData",
-    "flowRowActionDisabled",
-    "generatedRecordingName",
-    "hydrateProcessFlow",
-    "loadRecordingFrame",
-    "mountBrowserSurface",
-    "moveRecordingHistory",
-    "navigateRecordingBrowser",
-    "nextTaskVersion",
-    "nextTaskflowCode",
-    "openDrawer",
-    "openRecordingURL",
-    "processGroupSequence",
-    "processStepLabel",
-    "profileDraft",
-    "profileDrafts",
-    "rebuildItemTestFlow",
-    "recordingSequence",
-    "recordingSession",
-    "recordingSessions",
-    "recordingTestURL",
-    "reference",
-    "render",
-    "renderRecordingItems",
-    "renderRecordingWorkspace",
-    "renderSummaryWorkspace",
-    "requestRecordingSnapshot",
-    "resetRecordingForNewSession",
-    "resetTestBrowser",
-    "saveProfile",
-    "setProcessLandscape",
-    "setProcessLandscapeError",
-    "showDrawerTab",
-    "startBrowserRecording",
-    "startRecordingMedia",
-    "stopRecordingMedia",
-    "switchBrowserPage",
-    "syncBrowserSession",
-    "syncFloatingAIDock",
-    "updateBrowserChrome",
-    "updateRecordingActionButton",
-    "validateProfileServices",
-    "validatedRecordingURL",
-  ].map((name) => [name, "writable"]),
-);
+// 过渡期放行（渲染层拆分期间）：清单与生成规则见 scripts/renderer-legacy-globals.mjs。
+// 经典脚本只放行各自清单里的跨文件全局名，模块文件只放行各自顶部 legacy-global 标记里的
+// 名字——不再对全部渲染层文件统一放行，新模块里引用了不存在的全局名会在 lint 期暴露。
+// scripts/lint-budget.mjs 校验两份清单与文件的实际未定义引用完全一致。
+const legacyByModuleFile = moduleLegacyGlobals();
+const writableGlobals = (names) => Object.fromEntries(names.map((name) => [name, "writable"]));
+const transitionalGlobalConfigs = [
+  ...Object.entries(classicRendererGlobals).map(([file, names]) => ({
+    files: [file],
+    languageOptions: { globals: writableGlobals(names) },
+  })),
+  ...[...legacyByModuleFile].map(([file, names]) => ({
+    files: [file],
+    languageOptions: { globals: writableGlobals(names) },
+  })),
+];
 
 export default [
   {
@@ -152,7 +97,6 @@ export default [
       globals: {
         ...globals.browser,
         FlowLinkUI: "writable",
-        ...legacyRendererGlobals,
       },
     },
     plugins: { jsdoc: jsdocPlugin },
@@ -174,4 +118,5 @@ export default [
       ...jsdocExistence,
     },
   },
+  ...transitionalGlobalConfigs,
 ];

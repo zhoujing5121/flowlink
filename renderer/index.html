@@ -2196,9 +2196,40 @@
         <div class="test-group-rows"></div>
       </div>
     </template>
-    <!-- dagre 只能经 vendor 构建进入渲染层；必须在 flow-graph.js / app.js 之前 -->
+    <!-- dagre 只能经 vendor 构建进入渲染层；panels/process/graph/layout.js 与 app.js 的
+         X6 引擎在运行期读取 window.__flowlinkDagre / window.__flowlinkX6，必须先于它们加载 -->
     <script src="../dist/renderer-vendor.js"></script>
-    <script src="panels/process/graph/flow-graph.js"></script>
+    <!-- 渲染层模块（window.FlowLinkUI）：本列表是加载顺序的唯一声明，每个模块在加载期校验依赖 -->
+    <script src="core/namespace.js"></script>
+    <script src="core/events.js"></script>
+    <script src="core/dom.js"></script>
+    <script src="core/state.js"></script>
+    <script src="core/format.js"></script>
+    <script src="host/host-api.js"></script>
+    <script src="host/ipc.js"></script>
+    <script src="host/electron-host.js"></script>
+    <script src="shared-ui/notifications.js"></script>
+    <script src="shared-ui/dialogs.js"></script>
+    <script src="shared-ui/icons.js"></script>
+    <script src="shared-ui/step-editor.js"></script>
+    <!-- panels/process/graph：五个文件共享聚合命名空间 UI.panels.process.graph（六函数，
+         沿用拆分前 window.FlowGraph 的形状）；workspace/step-format 依赖 flatten，须在其前 -->
+    <script src="panels/process/graph/flatten.js"></script>
+    <script src="panels/process/graph/numbering.js"></script>
+    <script src="panels/process/graph/graph-model.js"></script>
+    <script src="panels/process/graph/swimlane-model.js"></script>
+    <script src="panels/process/graph/layout.js"></script>
+    <script src="workspace/step-format.js"></script>
+    <script src="workspace/tabs.js"></script>
+    <script src="workspace/layout.js"></script>
+    <script src="tasks/service-levels.js"></script>
+    <script src="tasks/profile-drawer.js"></script>
+    <script src="tasks/task-list.js"></script>
+    <script src="recording/browser-session.js"></script>
+    <script src="recording/browser-toolbar.js"></script>
+    <script src="recording/recording-list.js"></script>
+    <script src="recording/recording-controls.js"></script>
+    <script src="recording/group-recording.js"></script>
     <script src="app.js"></script>
     <script src="bridge.js"></script>
   </body>

@@ -100,10 +100,10 @@ const STATES = [
 	{ name: "record-replay", manual: true },
 ];
 
-/** 打开确认对话框但不等待其 Promise；捕获后由下一次 reload 复位。 */
+/** 打开确认对话框但不等待其 Promise（对话框先隐藏原生浏览器视图，异步打开）；捕获后由下一次 reload 复位。 */
 const CONFIRM_DIALOG_STATE = {
 	name: "confirm-dialog",
-	prepare: ["void confirmWorkspaceAction('CSS 快照占位确认文本（不会被确认）')"],
+	prepare: ["void window.FlowLinkUI.sharedUi.dialogs.confirmWorkspaceAction('CSS 快照占位确认文本（不会被确认）')"],
 };
 
 /** 页内执行的样式提取：全部元素的计算样式 + 稳定路径。 */
@@ -269,11 +269,16 @@ async function cmdCompare(dirA, dirB) {
 			continue;
 		}
 		const b = JSON.parse(readFileSync(bFile, "utf8"));
+		// <script> 元素没有可视样式，其数量随渲染层模块拆分变化，不参与比对——
+		// 这样第 0 阶段生成的基线在第 4 阶段（index.html 增加模块脚本）之后仍然可用。
+		const isScriptElement = (element) => /^html>body>script\b/.test(element.p);
+		const aElements = a.elements.filter((e) => !isScriptElement(e));
+		const bElements = b.elements.filter((e) => !isScriptElement(e));
 		const diffs = [];
-		const aMap = new Map(a.elements.map((e) => [e.p, e.s]));
-		const bMap = new Map(b.elements.map((e) => [e.p, e.s]));
-		if (a.elements.length !== b.elements.length) {
-			diffs.push(`元素数不同：A=${a.elements.length} B=${b.elements.length}`);
+		const aMap = new Map(aElements.map((e) => [e.p, e.s]));
+		const bMap = new Map(bElements.map((e) => [e.p, e.s]));
+		if (aElements.length !== bElements.length) {
+			diffs.push(`元素数不同：A=${aElements.length} B=${bElements.length}`);
 		}
 		for (const [path, styles] of aMap) {
 			const other = bMap.get(path);

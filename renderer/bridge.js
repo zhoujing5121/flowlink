@@ -1,1163 +1,49 @@
 /**
- * FlowLink IPC Bridge —— 注入到 FlowLink.html 末尾，把 mock 逻辑替换为真实引擎调用。
+ * FlowLink IPC Bridge（渲染层拆分进行中的过渡文件）。
  *
- * 覆盖范围：
- *  1. 数据层：flowData / saveProfile → IPC TaskStore
- *  2. 浏览器：iframe mock → WebContentsView 定位上报 + IPC 导航
- *  3. 录制：postMessage mock → IPC recordOnPage（步骤流式推送）
- *  4. 分析：referenceOperation mock → 真实 Flow 步骤
- *  5. 列表 Run/Delete：启用并接线 IPC
+ * 渲染层正按功能区迁往 window.FlowLinkUI 命名空间模块，本文件只剩尚未迁出的部分：
+ *  - 启动：加载 Process Landscape 与任务列表（入口收口时迁入 boot.js）。
+ *  - Test：运行、停止、AI Continue、AI 辅助循环与接管后的修复回跑。随 panels/test 迁出。
+ *  - 主进程事件订阅（playback:*、ai:pending）及其界面处理，随各自的功能区迁出。
  *
- * 此 IIFE 在 app.js 初始化模拟界面及闭包后运行。它有意替换部分顶层函数绑定，
- * 而不另建一套渲染器状态模型：flowData、recordingSessions 和抽屉现有的渲染流程
- * 仍是共同的数据来源。原生浏览器由主进程中的 WebContentsView 承载，因此其位置和
- * 生命周期通过 preload IPC 协调，而不是依赖 iframe DOM。
+ * 原先"运行时替换 app.js 顶层函数绑定"的做法已移除。本文件随各功能区迁出逐步消化，
+ * 入口收口时删除。
  */
 ;(function () {
-	const F = window.flowlink
+	// 过渡期桥接（渲染层拆分进行中）：preload API 与已迁出到 FlowLinkUI 的模块经此取用。
+	const UI = window.FlowLinkUI
+	const host = UI.host
+	const F = host.ipc.preloadApi()
+	const appState = UI.core.state.appState
+	const $ = UI.core.dom.byId
+	const { recordingSession } = UI.core.state
+	const { renderSummaryWorkspace } = UI.require(UI.workspace, 'layout', ['renderSummaryWorkspace'])
+	const serviceLevels = UI.require(UI.tasks, 'serviceLevels')
+	const taskList = UI.require(UI.tasks, 'taskList')
+	// Process 图数据层：graph 目录五个文件共享的聚合命名空间（原 window.FlowGraph）。
+	const FlowGraph = UI.panels.process.graph
 	if (!F) {
 		console.error('[bridge] window.flowlink 不可用——preload 未加载？')
 		return
 	}
 
+	// ---- 启动：加载 Process Landscape 与任务列表（入口收口时迁入 boot.js）----
 	void F.processLandscape.load()
 		.then((tree) => {
-			setProcessLandscape(tree)
+			serviceLevels.setProcessLandscape(tree)
 			$('profileSave').disabled = false
 		})
 		.catch((err) => {
 			console.error('[bridge] 加载 Process Landscape 失败：', err)
-			setProcessLandscapeError(err.message)
+			serviceLevels.setProcessLandscapeError(err.message)
 		})
 
 	/* ================================================================
-	 * 1. 数据层：用 IPC 加载任务，替换 mock flowData
+	 * Test：运行、停止、AI 接管与修复回跑
 	 * ================================================================ */
 
-	/** 空任务骨架（新建时用） */
-	function emptyTask(code) {
-		return {
-			code,
-			name: '',
-			description: '',
-			version: 'v1.0.0',
-			status: 'Ready',
-			category: '',
-			enabled: false,
-			versions: [{ name: 'v1.0.0', enabled: false }],
-			serviceLines: ['', '', '', ''],
-			recordings: [],
-			recordingCount: 0,
-		}
-	}
-
-	/** 从 IPC 加载任务列表并刷新渲染 */
-	async function loadTasksFromStore() {
-		// 启动阶段只读取任务列表元数据；录制 Flow 和步骤详情延迟到打开任务抽屉时加载。
-		try {
-			const tasks = await F.tasks.list()
-			flowData.length = 0
-			for (const t of tasks) {
-				flowData.push({
-					code: t.code,
-					name: t.name || t.code,
-					description: t.description || '',
-					version: t.version || 'r1',
-					status: t.status || 'Ready',
-					category: t.category || '',
-					enabled: !!t.enabled,
-					versions: t.versions || [{ name: 'V1', enabled: false }],
-					serviceLines: t.serviceLines || ['', '', '', ''],
-					recordings: [],
-					recordingCount: t.recordingCount || 0,
-				})
-			}
-			render()
-		} catch (err) {
-			console.error('[bridge] 加载任务失败：', err)
-		}
-	}
-
-	window.loadTaskDetails = async function (taskCode, opts = {}) {
-		const state = recordingSession(taskCode)
-		if (state.detailsLoaded && !opts.force) return
-		state.detailsLoadPromise ||= (async () => {
-			const recordings = await F.tasks.getRecordings(taskCode)
-			const existing = new Map(state.items.map((item) => [item.recordingId, item]))
-			state.items = recordings.map((recording) => existing.get(recording.id) || ({
-				id: recording.id,
-				name: recording.name || recording.id,
-				analyzed: true,
-				recorded: true,
-				summary: !!recording.isRefined,
-				resultTab: 'Process',
-				url: '',
-				route: 'suppliers',
-				actions: [],
-				checked: false,
-				steps: [],
-				stepDetails: [],
-				flowFile: recording.flowFile,
-				artifactsDir: recording.artifactsDir,
-				recordingId: recording.id,
-				media: {
-					videoURL: recording.videoFile
-						? `file:///${String(recording.videoFile).replace(/\\/g, '/')}`
-						: '',
-					rrwebDir: recording.rrwebDir || '',
-					screenshots: (recording.stepScreenshots || recording.frames || []).map((filePath, index) => ({
-						image: `file:///${String(filePath).replace(/\\/g, '/')}`,
-						name: `Step-${String(index + 1).padStart(2, '0')}.png`,
-					})),
-					posterFile: recording.posterFile || '',
-				},
-			}))
-			if (activeFlowKey === taskCode && $('drawer').open) {
-				renderRecordingItems()
-			}
-
-			await Promise.all(state.items.map(async (item) => {
-				if (!item.recordingId || !item.flowFile || item.testFlowSteps?.length) return
-				try {
-					const flow = await F.flow.load(item.flowFile)
-					const initialFlat = FlowGraph.flattenFlowSteps(flow?.steps || [])
-					item.testFlowSteps = initialFlat.steps
-					item.testFlowIndexById = initialFlat.indexById
-					item.steps = item.testFlowSteps.map((step) => {
-						const kind = step.kind || 'action'
-						const value = step.url || step.text || step.value || ''
-						return value ? `${kind} · ${String(value).replace(/^(?:https?:\/\/)/, '')}` : kind
-					})
-					// 步骤截图只保留真实存在的文件，不补空占位到步数；
-					// 无截图时 Record 页显示空态说明（app.js renderRecordingScreenshots）。
-					item.media.screenshots = item.media.screenshots.slice(0, item.steps.length)
-					item.testResults = item.testFlowSteps.map(() => ({ status: 'pending' }))
-				} catch (err) {
-					console.error(`[bridge] 录制详情加载失败 (${item.recordingId}):`, err)
-				}
-			}))
-
-			state.detailsLoaded = true
-			if (activeFlowKey === taskCode && $('drawer').open && drawerView === 'Design') {
-				renderRecordingWorkspace()
-			}
-		})().finally(() => {
-			state.detailsLoadPromise = null
-		})
-		await state.detailsLoadPromise
-	}
-
-	/* ================================================================
-	 * 2. saveProfile → IPC
-	 * ================================================================ */
-	let profileSaveInFlight = false
-	saveProfile = async function () {
-		// 串行处理保存，并在提交草稿前征求确认。
-		// 只有 TaskStore 接受保存后，草稿才会成为 flowData 中的正式条目。
-		if (profileSaveInFlight || !validateProfileServices()) return
-		if (!(await confirmWorkspaceAction('Save this flow profile?'))) return
-		// 先复制表单值和数组内容构成独立 patch；等待 IPC 时，输入草稿不会被服务端调用改写。
-		const draft = profileDraft()
-		const code = currentFlow?.code || nextTaskflowCode()
-		// 每次保存推进一位版本号；首次保存归一为 v1.0.0。
-		const version = currentFlow?.version ? nextTaskVersion(currentFlow.version) : 'v1.0.0'
-		if (draft.versions.length) draft.versions[draft.versions.length - 1].name = version
-		else draft.versions.push({ name: version, enabled: false })
-		const patch = {
-			code,
-			name: $('flowName').value.trim(),
-			description: $('flowDescription').value.trim(),
-			serviceLines: [...draft.serviceLines],
-			versions: draft.versions.map((v) => ({ ...v })),
-			enabled: draft.versions.some((v) => v.enabled),
-			version,
-			category: currentFlow?.category || '',
-			status: currentFlow?.status || 'Ready',
-		}
-		const button = $('profileSave')
-		profileSaveInFlight = true
-		button.disabled = true
-		try {
-			const task = await F.tasks.saveProfile(patch)
-			// IPC 成功后才更新内存列表；新任务此时才取得正式编号并结束 "new" 草稿。
-			if (currentFlow) {
-				Object.assign(currentFlow, patch, {
-					recordings: task.recordings || [],
-					recordingCount: task.recordings?.length || 0,
-				})
-			} else {
-				currentFlow = {
-					...emptyTask(code),
-					...patch,
-					recordings: task.recordings || [],
-					recordingCount: task.recordings?.length || 0,
-				}
-				flowData.push(currentFlow)
-				profileDrafts.set(code, draft)
-				profileDrafts.delete('new')
-				activeFlowKey = code
-			}
-			$('drawerTitle').textContent = code
-			draft.name = patch.name
-			draft.description = patch.description
-			render()
-			$('profileSaveStatus').textContent = 'Saved.'
-			await _origCloseDrawer()
-		} catch (err) {
-			// 保存失败时保留原草稿和抽屉，用户可修正后再次提交。
-			console.error('[bridge] 保存 Profile 失败：', err)
-			$('profileSaveStatus').textContent = 'Save failed: ' + err.message
-		} finally {
-			profileSaveInFlight = false
-			button.disabled = false
-		}
-	}
-	// index.html 在安装此 bridge 覆盖实现前，已经绑定了原始函数。
-	$('profileSave').onclick = () => saveProfile()
-
-	/* ================================================================
-	 * 3. 浏览器：替换 iframe mock → WebContentsView 定位 + IPC 导航
-	 * ================================================================ */
-
-	/** validatedRecordingURL：只接受 http/https（拒绝 local:// mock URL） */
-	validatedRecordingURL = function (value) {
-		const input = String(value || '').trim()
-		const usesLocalHttp = /^(localhost|127(?:\.\d{1,3}){3})(?::\d+)?(?:\/|$)/i.test(input)
-		const candidate = /^https?:\/\//i.test(input)
-			? input
-			: `${usesLocalHttp ? 'http' : 'https'}://${input}`
-		try {
-			const parsed = new URL(candidate)
-			if (['http:', 'https:'].includes(parsed.protocol) && parsed.hostname) return parsed.href
-		} catch {}
-		return null
-	}
-
-	/** 导航：更新页面状态 + 调 IPC 真实导航（不再加载 iframe） */
-	navigateRecordingBrowser = async function (url, addHistory = true, page = activeBrowserPage()) {
-		// 先乐观更新渲染器状态，让地址栏立即响应；若原生导航拒绝请求，
-		// 则恢复之前的 URL，避免界面与浏览器实际页面不一致。
-		const next = validatedRecordingURL(url)
-		if (!next) return
-		const state = recordingSession()
-		if (!page.nativeId) page.nativeId = 'browser'
-		const previousUrl = page.url
-		page.url = next
-		page.draftURL = next
-		if (addHistory) {
-			page.history = page.history.slice(0, page.historyIndex + 1)
-			page.history.push(next)
-			page.historyIndex = page.history.length - 1
-		}
-		if (state.stage === 'guide') state.stage = 'ready'
-		syncBrowserSession()
-		/* 真实导航：IPC → 主进程 → WebContentsView.loadURL */
-		try {
-			const actualUrl = await F.recording.navigate(next, page.nativeId)
-			if (actualUrl) {
-				page.url = actualUrl
-				page.draftURL = actualUrl
-				syncBrowserSession()
-				updateBrowserChrome()
-			}
-		} catch (err) {
-			page.url = previousUrl
-			page.draftURL = previousUrl
-			syncBrowserSession()
-			updateBrowserChrome()
-			const address = $('recordingAddress')
-			if (address) {
-				address.setCustomValidity(err?.message || 'Navigation failed')
-				address.reportValidity()
-			}
-			throw err
-		}
-		if (state.view !== 'analysis') updateBrowserChrome()
-	}
-
-	/** loadRecordingFrame：no-op（真实浏览器由 WebContentsView 渲染） */
-	loadRecordingFrame = function () {}
-
-	/** moveRecordingHistory：IPC back/forward */
-	moveRecordingHistory = function (direction) {
-		const page = activeBrowserPage()
-		const index = page.historyIndex + direction
-		if (index < 0 || index >= page.history.length) return
-		page.historyIndex = index
-		if (!page.history[index]) {
-			page.url = ''
-			page.draftURL = ''
-			syncBrowserSession()
-			updateBrowserChrome()
-		} else {
-			navigateRecordingBrowser(page.history[index], false)
-		}
-	}
-
-	/** mountBrowserSurface：不创建 iframe，改为上报 #browserFrames 矩形 */
-	let boundsObserver = null
-	let lastBrowserBoundsKey = ''
-	mountBrowserSurface = function () {
-		// 渲染器中的 browser frame 仅作为几何占位元素。
-		// 实际的 WebContentsView 由主进程持续管理，并通过 reportBrowserBounds()
-		// 定位到此元素上方。
-		const state = recordingSession()
-		if (state.browserTabs[0] && !state.browserTabs[0].nativeId)
-			state.browserTabs[0].nativeId = 'browser'
-		const layout = state.workspaceElement
-		const browser = state.browserElement || createBrowserSurface(state)
-		const testSlot = layout?.querySelector('.test-tab-browser-slot')
-		const isTestMode = Boolean(layout?.classList.contains('is-test') && testSlot)
-		const browserParent = isTestMode ? testSlot : layout
-		if (browser.parentElement !== browserParent) {
-			browserParent.appendChild(browser)
-		}
-		browser.hidden = false
-		/* 不创建 iframe，也不在 mount 时清空容器——WebContentsView 由主进程复用。 */
-		const frames = $('browserFrames')
-
-		/* 绑定地址栏 + 导航按钮 */
-		const address = $('recordingAddress')
-		if (address) {
-			address.oninput = (e) => {
-				e.target.setCustomValidity('')
-				activeBrowserPage().draftURL = e.target.value
-			}
-			address.onkeydown = (e) => {
-				if (e.key === 'Enter') {
-					e.preventDefault()
-					openRecordingURL()
-				}
-			}
-		}
-		const back = $('recordingBack')
-		const nativeTabId = () => activeBrowserPage()?.nativeId || 'browser'
-		if (back) back.onclick = () => F.recording.goBack(nativeTabId())
-		const fwd = $('recordingForward')
-		if (fwd) fwd.onclick = () => F.recording.goForward(nativeTabId())
-		const reload = $('recordingReload')
-		if (reload) reload.onclick = () => F.recording.reload(nativeTabId())
-		const plus = $('newBrowserPage')
-		if (plus) plus.onclick = () => addBrowserPage()
-
-		updateBrowserChrome()
-		bindAIDock()
-		if (typeof syncFloatingAIDock === 'function') {
-			syncFloatingAIDock(isTestMode ? layout?.querySelector('.recording-results') : browser)
-		}
-
-		/* 上报 #browserFrames 矩形给主进程（WebContentsView 定位） */
-		reportBrowserBounds()
-		boundsObserver?.disconnect()
-		boundsObserver = new ResizeObserver(reportBrowserBounds)
-		if (frames) boundsObserver.observe(frames)
-	}
-
-	/**
-	 * 隐藏原生浏览器视图。同时失效已上报的矩形缓存：reportBrowserBounds 有
-	 * 「几何未变即跳过」的去重，若不在隐藏时清空 lastBrowserBoundsKey，
-	 * 「隐藏 → 同尺寸恢复」场景永远不会重新上报，视图将停留在隐藏状态。
-	 */
-	function hideNativeBrowser() {
-		lastBrowserBoundsKey = ''
-		return F.browser.hide()
-	}
-
-	/** 把 #browserFrames 的屏幕矩形上报给主进程 */
-	function reportBrowserBounds() {
-		// Bounds 使用屏幕坐标，而非工作区局部坐标。忽略隐藏或尺寸为零的界面，
-		// 并跳过未变化的矩形，避免布局观察器连续触发时发送冗余 IPC。
-		const frames = $('browserFrames')
-		if (!frames) {
-			hideNativeBrowser()
-			return
-		}
-		const rect = frames.getBoundingClientRect()
-		if (rect.width < 2 || rect.height < 2) {
-			hideNativeBrowser()
-			return
-		}
-		const state = recordingSession()
-		const dock = document.querySelector('.ai-dock')
-		const reserveDock = dock && dock.isConnected && !state.workspaceElement?.classList.contains('is-test')
-		const dockWidth = reserveDock ? Math.min(32, Math.max(0, rect.width - 2)) : 0
-		const boundsWidth = Math.max(1, Math.round(rect.width - dockWidth))
-		const boundsKey = `${Math.round(rect.x)},${Math.round(rect.y)},${boundsWidth},${Math.round(rect.height)}`
-		if (boundsKey === lastBrowserBoundsKey) return
-		// 先记下已上报的矩形，后续布局回调若尺寸未变即可直接跳过。
-		lastBrowserBoundsKey = boundsKey
-		F.browser.setBounds({
-			x: Math.round(rect.x),
-			y: Math.round(rect.y),
-			width: boundsWidth,
-			height: Math.round(rect.height),
-		})
-	}
-
-	// 原生 WebContentsView 会覆盖在渲染器对话框之上。每次显示工作区确认框前先隐藏它，
-	// 随后强制更新 bounds，将原生视图恢复到正确位置。
-	const showWorkspaceConfirmation = confirmWorkspaceAction
-	confirmWorkspaceAction = async function (message) {
-		// 原生内容会覆盖渲染器对话框；显示确认框前先隐藏原生视图，
-		// 确认结束后重新测量位置并恢复覆盖层。
-		await hideNativeBrowser().catch(() => undefined)
-		try {
-			return await showWorkspaceConfirmation(message)
-		} finally {
-			lastBrowserBoundsKey = ''
-			reportBrowserBounds()
-		}
-	}
-
-	/* ================================================================
-	 * 4. 录制：IPC engine
-	 * ================================================================ */
-
-	/** startBrowserRecording：调 IPC recording:start */
-	startBrowserRecording = async function (options = {}) {
-		// 必须等浏览器导航完成后才能开始录制。分组录制在前缀回放抵达目标页面后，
-		// 可通过 preservePage 保留当前页面，不再重复导航。
-		const state = recordingSession()
-		if (state.stage === 'recording') return
-		const page = activeBrowserPage()
-		const draftUrl = validatedRecordingURL(page.draftURL)
-		if (!options.preservePage && draftUrl && draftUrl !== page.url) {
-			try {
-				await navigateRecordingBrowser(draftUrl)
-			} catch {
-				return
-			}
-		}
-		syncBrowserSession()
-
-		const startUrl = state.url || page.draftURL
-		if (!validatedRecordingURL(startUrl)) {
-			$('recordingAddress')?.focus()
-			return
-		}
-
-		if (!state.pending?.reRecordTarget)
-			state.pending = {
-				url: state.url,
-				route: state.route,
-				actions: [],
-				checked: false,
-				analyzed: false,
-				resultTab: 'Process',
-				startedAt: Date.now(),
-			}
-		state.stage = 'recording'
-		state.view = 'browser'
-		ensureRecordingLayout()
-		updateBrowserChrome()
-
-		/* 启动真实录制 */
-		const taskCode = currentFlow?.code || activeFlowKey
-		try {
-			const result = await F.recording.start({
-				taskCode,
-				startUrl,
-				preservePage: options.preservePage === true,
-			})
-			// IPC 返回前 Stop 或取消可能已改变阶段；过期的启动结果不得覆盖新状态。
-			if (result?.reason === 'cancelled' || state.stage !== 'recording') return
-			console.log('[bridge] 录制已启动')
-		} catch (err) {
-			console.error('[bridge] 录制启动失败：', err)
-			if (state.stage !== 'recording') return
-			// 启动失败时撤销尚未完成的录制状态，并重绘可再次操作的工作区。
-			state.pending = null
-			state.stage = 'ready'
-			renderRecordingWorkspace()
-		}
-	}
-
-	const EMPTY_RECORDING_MESSAGE =
-		'No steps have been recorded. A recording without steps will not be saved. Stop recording?'
-
-	function exitEmptyRecording(state, pending) {
-		// 明确丢弃没有步骤的捕获，不将其加入录制列表。
-		// 普通录制和节点录制分别恢复到适当的浏览器/分析视图。
-		const reRecordTarget = pending?.reRecordTarget
-		delete pending.finishing
-		if (state.pending === pending) state.pending = null
-		state.stage = reRecordTarget ? 'done' : 'ready'
-		state.view = reRecordTarget ? 'analysis' : 'browser'
-		state.focused = reRecordTarget || null
-		state.allExplicit = false
-		if (reRecordTarget) {
-			hideNativeBrowser()
-			if (state.browserElement) state.browserElement.hidden = true
-		}
-		renderRecordingWorkspace()
-		updateBrowserChrome()
-	}
-
-	/** finishBrowserRecording：调 IPC recording:stop，获取真实 flow */
-	finishBrowserRecording = async function (options = {}) {
-		// 同时停止引擎录制和渲染器媒体，但只有引擎返回 Flow 后才提交录制项。
-		// 空捕获走独立的非阻塞路径，避免媒体停止失败时把界面卡在录制状态。
-		const state = recordingSession()
-		if (state.stage !== 'recording' || !state.pending || state.pending.finishing) return
-		const pending = state.pending
-		if (!options.skipEmptyConfirmation && !(pending.actions || []).length) {
-			if (!(await confirmWorkspaceAction(EMPTY_RECORDING_MESSAGE))) return
-			if (state.stage !== 'recording' || state.pending !== pending) return
-		}
-		pending.finishing = true
-		updateBrowserChrome()
-		const discardWithoutSteps = !(pending.actions || []).length
-		const engineStop = F.recording.stop(discardWithoutSteps ? { discard: true } : undefined)
-		engineStop.catch(() => undefined)
-		if (discardWithoutSteps) {
-			// 空录制的 Stop 刻意采用 fire-and-forget：浏览器收尾出错也不能
-			// 让用户一直困在录制状态。
-			exitEmptyRecording(state, pending)
-			return
-		}
-		try {
-			const result = await engineStop
-			if (result?.reason === 'empty') {
-				exitEmptyRecording(state, pending)
-				return
-			}
-			if (!result?.recording) {
-				// 引擎未返回录制的兜底路径：没有媒体可组装（旧媒体管线已删除）。
-				const mediaResult = { videoURL: '', rrwebDir: '', screenshots: [] }
-				const fallbackSteps = (pending.actions || []).map((action) => {
-					if (action.type === 'click') return `点击【${action.target || '目标'}】`
-					if (action.type === 'input') return `在【${action.target || '输入框'}】中填写：${action.value || ''}`
-					if (action.type === 'navigate') return `打开 ${action.url || ''}`
-					if (action.type === 'tab-open') return '打开新标签页'
-					if (action.type === 'tab-switch') return '切换标签页'
-					if (action.type === 'tab-close') return '关闭标签页'
-					return action.type || '操作'
-				}).filter(Boolean)
-				if (!fallbackSteps.length) {
-					exitEmptyRecording(state, pending)
-					return
-				}
-				if (pending.groupId && state.items) {
-					const target = state.items.find((entry) => entry.id === pending.reRecordTarget)
-					if (target) {
-						pending.recordedSteps = fallbackSteps
-						pending.recordedDetails = fallbackSteps.map((text, index) => ({
-							type: index === 0 ? 'open' : 'action',
-							target: text,
-							value: '',
-							tab: 1,
-							url: state.url || '',
-						}))
-						pending.recordedFlowSteps = []
-						pending.media = mediaResult
-						if (typeof finishGroupRecording === 'function') {
-							await finishGroupRecording(state, pending, target)
-							return
-						}
-					}
-				}
-				const number = ++recordingSequence
-				const item = pending
-				item.id = item.id || `recording-${Date.now().toString(36)}-${number}`
-				item.name = item.name || generatedRecordingName()
-				item.url = state.url
-				item.route = state.route
-				item.steps = fallbackSteps
-				item.stepDetails = fallbackSteps.map((text, index) => ({
-					type: index === 0 ? 'open' : 'action',
-					target: text,
-					value: '',
-					tab: 1,
-					url: state.url || '',
-				}))
-				item.processGroups = buildGroupsFromSteps([])
-				item.analyzed = true
-				item.recorded = true
-				item.resultTab = 'Process'
-				item.media = mediaResult
-				const fallbackScreenshots = item.media.screenshots || []
-				fallbackScreenshots.splice(item.steps.length)
-				while (fallbackScreenshots.length < item.steps.length) {
-					fallbackScreenshots.push({
-						image: '',
-						name: `Screenshot-${String(fallbackScreenshots.length + 1).padStart(2, '0')}.png`,
-					})
-				}
-				fallbackScreenshots.forEach((s, i) => {
-					s.name = `Screenshot-${String(i + 1).padStart(2, '0')}.png`
-					if (!s.image) s.image = ''
-				})
-				state.items.push(item)
-				state.focused = item.id
-				state.pending = null
-				state.stage = 'done'
-				state.view = 'analysis'
-				state.allExplicit = false
-				hideNativeBrowser()
-				renderRecordingWorkspace()
-				// 停录后零自动 AI：不再自动调用 recording-complete 分析（round5）。
-				return
-			}
-
-			/* 加载 flow JSON 获取真实步骤 */
-			let flowSteps = []
-			let flow = null
-			try {
-				flow = await F.flow.load(result.recording.flowFile)
-				flowSteps = flow.steps || []
-			} catch (err) {
-				console.error('[bridge] 加载 flow 失败：', err)
-			}
-
-			const number = ++recordingSequence
-			const item = pending
-			item.id = result.recording.id
-			item.name = result.recording.name || generatedRecordingName()
-			item.url = state.url
-			item.route = state.route
-			item.flowFile = result.recording.flowFile
-			item.artifactsDir = result.recording.artifactsDir
-			item.recordingId = result.recording.id
-			const recordedScreenshots = (result.recording.stepScreenshots || result.recording.frames || [])
-				.slice(0, flowSteps.length)
-				.map((filePath, index) => ({
-					image: `file:///${String(filePath).replace(/\\/g, '/')}`,
-					name: `Step-${String(index + 1).padStart(2, '0')}.png`,
-				}))
-			// 步骤截图不用空占位补齐到步数；无截图时 Record 页显示空态说明。
-			item.media = {
-				// 旧录制（webm 落盘）经 videoFile 回放；新录制走 rrwebDir 的 DOM 事件回放。
-				videoURL: result.recording.videoFile
-					? `file:///${String(result.recording.videoFile).replace(/\\/g, '/')}`
-					: '',
-				rrwebDir: result.recording.rrwebDir || '',
-				screenshots: recordedScreenshots,
-				posterFile: result.recording.posterFile || '',
-			}
-			// 行文本统一走 app.js 的 processStepLabel（优先 step.label，与
-			// Instruction/Process 同源）；打开结果页时 hydrateProcessFlow →
-			// syncProcessFlowPresentation 会再对齐，消除两套文本来源。
-			// item.stepDetails 不再写入：该草稿仅供演示路径（ensureStepDetails 兜底）。
-			item.steps = flowSteps.map((step, index) => (
-				typeof processStepLabel === 'function' ? processStepLabel(step, index) : flowStepToText(step)
-			))
-			item.processGroups = buildGroupsFromSteps(flowSteps)
-			item.analyzed = true
-			item.recorded = true
-			delete item.finishing
-
-			if (pending.groupId && state.items) {
-				const target = state.items.find((entry) => entry.id === pending.reRecordTarget)
-				if (target) {
-					pending.recordedSteps = flowSteps.map(flowStepToText)
-					pending.recordedDetails = flowSteps.map(flowStepToDetail)
-					pending.recordedFlowSteps = flowSteps
-					if (typeof finishGroupRecording === 'function') {
-						pending.media = item.media
-						await finishGroupRecording(state, pending, target)
-						return
-					}
-				}
-			}
-
-			state.items.push(item)
-			if (currentFlow) {
-				currentFlow.recordingCount = Math.max(
-					currentFlow.recordingCount || 0,
-					state.items.filter((entry) => entry.recordingId).length,
-				)
-			}
-			state.focused = item.id
-			state.pending = null
-			state.stage = 'done'
-			item.resultTab = 'Process'
-			state.view = 'analysis'
-			state.allExplicit = false
-			hideNativeBrowser()
-			state.browserElement.hidden = true
-			renderRecordingWorkspace()
-			// 停录后零自动 AI：不再自动调用 recording-complete 分析（round5）。
-		} catch (err) {
-			console.error('[bridge] 停止录制失败：', err)
-			state.pending = null
-			state.stage = 'done'
-			renderRecordingWorkspace()
-		}
-	}
-
-	/** 为原生标签页操作和仅发生在界面中的操作保留录制回退元数据。 */
-	captureBrowserAction = function (action) {
-		const state = recordingSession()
-		if (!action || state.stage !== 'recording' || !state.pending) return
-		state.pending.actions ||= []
-		state.pending.actions.push(action)
-	}
-
-	/** 重新录制某个流程组，或在流程组之前/之后添加录制。
-	 * 由 bridge.js 覆盖：index.html 中的原实现引用了局部 window.flowlink 句柄（F），
-	 * 该句柄在此处不可见。 */
-	beginGroupRecording = async function (item, groupId, mode) {
-		// 准备过程是受保护的多步状态转换：先恢复起始页，再回放到选定流程组的边界，
-		// 最后在回放所得的原生页面上开始捕获，不再导航离开该页面。
-		const state = recordingSession()
-		if (state.stage === 'recording' || state.groupPreparing) return
-		const group = ensureProcessGroups(item).find((g) => g.id === groupId)
-		if (!group) return
-
-		const message =
-			mode === 'replace'
-				? `Re-record node ${group.number}? This will replace its recorded steps.`
-				: mode === 'before'
-					? 'Add a new recording before this node?'
-					: 'Add a new recording after this node?'
-		if (!(await confirmWorkspaceAction(message))) return
-
-		state.groupPreparing = true
-		state.aiOpen = false
-		state.view = 'browser'
-		try {
-			let flow = null
-			if (item.flowFile) flow = await F.flow.load(item.flowFile)
-			const flowSteps = flow ? flatFlowSteps(flow.steps) : []
-			const boundary = group.start + (mode === 'after' ? group.count : 0)
-			const stepCount = Math.min(boundary, flowSteps.length)
-			let targetUrl = flow?.meta?.env?.startUrl || item.url || recordingTestURL
-			if (!targetUrl || targetUrl === 'about:blank') targetUrl = recordingTestURL
-
-			while (state.browserTabs.length > 1) {
-				const extra = state.browserTabs[state.browserTabs.length - 1]
-				try {
-					await F.browser.closeTab(extra.nativeId || extra.id)
-				} catch {}
-				state.browserTabs.pop()
-			}
-			const page = state.browserTabs[0]
-			if (!page) throw new Error('No browser page is available for group recording.')
-			state.activeBrowserTab = page.id
-			page.nativeId = 'browser'
-			page.url = targetUrl
-			page.draftURL = targetUrl
-			page.history = [targetUrl]
-			page.historyIndex = 0
-			state.url = targetUrl
-			state.route = targetUrl.match(/^local:\/\/procurement\/(suppliers|draft|receipts)$/)?.[1] || ''
-			syncBrowserSession(state)
-			renderRecordingWorkspace()
-
-			const actualUrl = await F.browser.restart(targetUrl)
-			page.url = actualUrl || targetUrl
-			page.draftURL = page.url
-			syncBrowserSession(state)
-
-			if (stepCount > 0) {
-				// 从起始页回放到分组边界；回放失败时不启动新捕获，统一进入下方回滚路径。
-				if (!item.recordingId) throw new Error('The recording needed for prefix replay is unavailable.')
-				const replay = await F.playback.runPrefix({
-					taskCode: currentFlow?.code || activeFlowKey,
-					recordingId: item.recordingId,
-					stepCount,
-				})
-				if (!replay?.ok) {
-					const failed = replay?.steps?.find((step) => step.status === 'fail')
-					throw new Error(failed?.error?.message || replay?.error || 'Prefix playback failed.')
-				}
-				const activeNativeId = replay.tabIds?.[replay.currentPageIndex ?? 0]
-				if (activeNativeId) {
-					// 前缀执行可能切换过标签页，开始录制前必须将 UI 活动页与引擎当前页对齐。
-					const active = state.browserTabs.find((tab) => tab.nativeId === activeNativeId)
-					if (!active) throw new Error('The replayed active tab is unavailable for recording.')
-					state.activeBrowserTab = active.id
-					await F.browser.switchTab(activeNativeId)
-				}
-			}
-
-			syncBrowserSession(state)
-			state.pending = {
-				reRecordTarget: item.id,
-				groupId,
-				groupMode: mode,
-				actions: [],
-				startedAt: Date.now(),
-			}
-			state.stage = 'ready'
-			state.view = 'browser'
-			state.focused = item.id
-			renderRecordingWorkspace()
-			await startBrowserRecording({ preservePage: true })
-		} catch (err) {
-			console.error('[bridge] 节点重录准备失败：', err)
-			// 任一准备步骤失败都清除临时捕获信息，回到原录制项的分析视图。
-			state.pending = null
-			state.stage = 'done'
-			state.view = 'analysis'
-			state.focused = item.id
-			item.resultTab = 'Process'
-			hideNativeBrowser()
-			renderRecordingWorkspace()
-			alert('Unable to prepare group recording: ' + (err?.message || String(err)))
-		} finally {
-			state.groupPreparing = false
-			updateRecordingActionButton()
-		}
-	}
-
-	/** 重置浏览器工作区，但不删除已完成的录制项。 */
-	resetTestBrowser = async function (item) {
-		// Test 模式共用一个原生浏览器。每个会话只保留一个重置 Promise，
-		// 避免工作区重复渲染时并发重置浏览器。
-		if (!item?.id) return
-		const state = recordingSession()
-		if (state.testResetPromise) return state.testResetPromise
-		const resetting = (async () => {
-			try {
-				if (state.stage === 'recording') await finishBrowserRecording()
-				state.pending = null
-				state.testBrowserResetKey = item.id
-				while (state.browserTabs.length > 1) {
-					const extra = state.browserTabs[state.browserTabs.length - 1]
-					try {
-						await F.browser.closeTab(extra.nativeId || extra.id)
-					} catch {}
-					state.browserTabs.pop()
-				}
-				const page = state.browserTabs[0]
-				if (!page) throw new Error('No browser page is available for Test mode.')
-				page.nativeId = 'browser'
-				state.activeBrowserTab = page.id
-				let startUrl = item.url || recordingTestURL
-				if (item.flowFile) {
-					try {
-						const flow = await F.flow.load(item.flowFile)
-						startUrl = flow?.meta?.env?.startUrl || startUrl
-					} catch {}
-				}
-				page.url = startUrl
-				page.draftURL = startUrl
-				page.history = [startUrl]
-				page.historyIndex = 0
-				syncBrowserSession(state)
-				const actualUrl = await F.browser.restart(startUrl)
-				page.url = actualUrl || startUrl
-				page.draftURL = page.url
-				page.history = [page.url]
-				page.historyIndex = 0
-			} catch (err) {
-				console.error('[bridge] 重置 Test 浏览器失败：', err)
-			} finally {
-				const remainInTest = state.testBrowserResetKey === item.id
-				state.pending = null
-				state.stage = 'done'
-				state.view = 'analysis'
-				if (remainInTest) item.resultTab = 'Test'
-				if (activeBrowserPage(state)) syncBrowserSession(state)
-				renderSummaryWorkspace()
-			}
-		})()
-		state.testResetPromise = resetting
-		try {
-			await resetting
-		} finally {
-			state.testResetPromise = null
-		}
-	}
-
-	resetRecordingForNewSession = async function () {
-		// 新捕获前复用第一个原生标签页并关闭其余标签页。
-		// 这里只重置浏览器导航状态，已完成的录制项仍保留。
-		const state = recordingSession()
-		state.pending = null
-		state.focused = null
-		state.view = 'browser'
-		state.stage = 'ready'
-		state.allExplicit = false
-
-		while (state.browserTabs.length > 1) {
-			const extra = state.browserTabs[state.browserTabs.length - 1]
-			extra.frame?.remove()
-			try {
-				await F.browser.closeTab(extra.nativeId || extra.id)
-			} catch (err) {
-				console.error('[bridge] 关闭额外标签页失败：', err)
-			}
-			state.browserTabs.pop()
-		}
-
-		const page = state.browserTabs[0] || createBrowserPage(recordingTestURL, false)
-		if (!state.browserTabs.includes(page)) state.browserTabs.push(page)
-		state.activeBrowserTab = page.id
-		page.showGuide = false
-		page.url = recordingTestURL
-		page.draftURL = recordingTestURL
-		page.route = ''
-		page.history = [recordingTestURL]
-		page.historyIndex = 0
-		page.frame?.removeAttribute('srcdoc')
-
-		try {
-			await F.browser.switchTab(page.nativeId || 'browser')
-			await navigateRecordingBrowser(recordingTestURL, false, page)
-		} catch (err) {
-			console.error('[bridge] 重置浏览器标签页失败：', err)
-		}
-		syncBrowserSession(state)
-		updateBrowserChrome()
-		renderRecordingWorkspace()
-	}
-
-	/** addBrowserPage：创建独立的 Electron WebContentsView 标签页 */
-	addBrowserPage = async function () {
-		// 等待创建原生标签页前先登记渲染器占位页，以便异步标签页事件能找到对应页面。
-		// 创建失败时回滚占位页，并恢复此前活动的页面。
-		const state = recordingSession()
-		const previousActiveId = state.activeBrowserTab
-		const previousPage = activeBrowserPage(state)
-		const previousUrl = previousPage?.url
-
-		const page = createBrowserPage(recordingTestURL, false)
-		// 创建原生标签页前先把新页面加入会话状态，确保异步的 browser:urlChanged
-		// 事件路由到新页面，而不是误更新此前的活动标签页。
-		state.browserTabs.push(page)
-		state.activeBrowserTab = page.id
-		syncBrowserSession(state)
-
-		let nativeId = ''
-		try {
-			const result = await F.browser.createTab()
-			nativeId = result?.tabId || ''
-			page.nativeId = nativeId
-			if (result?.url) {
-				const initialUrl = result.url === 'about:blank' ? '' : result.url
-				page.url = initialUrl
-				page.draftURL = initialUrl
-				page.history = initialUrl ? [initialUrl] : ['']
-				page.historyIndex = 0
-			}
-		} catch (err) {
-			// 回滚：移除占位页面，并恢复此前的活动标签页。
-			const index = state.browserTabs.indexOf(page)
-			if (index >= 0) state.browserTabs.splice(index, 1)
-			state.activeBrowserTab = previousActiveId
-			syncBrowserSession(state)
-			updateBrowserChrome()
-			console.error('[bridge] 创建浏览器标签页失败：', err)
-			return
-		}
-
-		await F.browser.switchTab(nativeId)
-		syncBrowserSession(state)
-		updateBrowserChrome()
-		// 原生页面挂载后，录制器会发出 openTab 事件；此处不要重复记录。
-
-		// 防御性校验：确保此前活动标签页仍保留原来的 URL。
-		if (previousPage && previousUrl !== undefined) {
-			previousPage.url = previousUrl
-			previousPage.draftURL = previousPage.draftURL || previousUrl
-		}
-
-		$('recordingAddress')?.focus()
-	}
-	switchBrowserPage = async function (id) {
-		const state = recordingSession()
-		const page = state.browserTabs.find((item) => item.id === id)
-		if (!page || id === state.activeBrowserTab) return
-		state.activeBrowserTab = id
-		if (!page.nativeId) page.nativeId = 'browser'
-		await F.browser.switchTab(page.nativeId)
-		syncBrowserSession()
-		updateBrowserChrome()
-		captureBrowserAction({ type: 'tab-switch', tabId: page.nativeId, url: page.url })
-	}
-	closeBrowserPage = async function (id) {
-		const state = recordingSession()
-		const index = state.browserTabs.findIndex((item) => item.id === id)
-		if (index < 0) return
-		const page = state.browserTabs[index]
-		if (state.browserTabs.length === 1) return
-		await F.browser.closeTab(page.nativeId)
-		state.browserTabs.splice(index, 1)
-		if (state.activeBrowserTab === id) {
-			state.activeBrowserTab = state.browserTabs[Math.min(index, state.browserTabs.length - 1)].id
-			const next = activeBrowserPage(state)
-			await F.browser.switchTab(next.nativeId || 'browser')
-		}
-		syncBrowserSession()
-		updateBrowserChrome()
-		// 页面关闭监听器会向引擎录制提供 closeTab 操作。
-	}
-
-	// 旧「canvas + MediaRecorder 合成 webm」管线已随截屏管线一并删除：
-	// 录制视频由主进程的 rrweb DOM 事件录制产出（recording:loadRrweb 回放）。
-	// 此处保留 no-op 覆盖，压住 app.js 原型的同名实现。
-	startRecordingMedia = function () {}
-	stopRecordingMedia = async function () {
-		return { videoURL: '', screenshots: [] }
-	}
-	requestRecordingSnapshot = function () {}
-
-	/* ================================================================
-	 * 5. 步骤转换：引擎 Flow.Step → UI 显示格式
-	 * ================================================================ */
-
-	function elementLabel(step) {
-		const t = step.target
-		if (!t) return ''
-		return (
-			t.observed?.accessibleName ||
-			t.observed?.attributes?.['aria-label'] ||
-			t.observed?.attributes?.['placeholder'] ||
-			t.observed?.attributes?.['name'] ||
-			t.observed?.text ||
-			t.description ||
-			t.observed?.tag ||
-			''
-		)
-	}
-
-	function flowStepToText(step) {
-		const label = elementLabel(step)
-		let text
-		switch (step.kind) {
-			case 'navigate':
-				text = `打开 ${step.url}`
-				break
-			case 'click':
-				text = `点击【${label}】`
-				break
-			case 'input':
-				text = `在【${label}】中填写：${step.value}`
-				break
-			case 'select':
-				text = `在【${label}】中选择：${step.value}`
-				break
-			case 'key':
-				text = `在【${label || '页面'}】上按 ${step.key}`
-				break
-			case 'hover':
-				text = `悬停【${label}】`
-				break
-			case 'scroll':
-				text = `滚动页面`
-				break
-			case 'switchTab':
-				text = `切换到标签页 ${(step.index || 0) + 1}`
-				break
-			case 'openTab':
-				text = `打开新标签页${step.url ? ` ${step.url}` : ''}`
-				break
-			case 'closeTab':
-				text = `关闭标签页 ${(step.index || 0) + 1}`
-				break
-			case 'dialog':
-				text = `${step.action === 'accept' ? '确认' : '关闭'}对话框`
-				break
-			case 'upload':
-				text = `上传文件到【${label}】`
-				break
-			case 'wait':
-				text = `等待页面稳定`
-				break
-			case 'assert':
-				text = `断言【${label}】`
-				break
-			case 'extract':
-				text = `提取【${label}】`
-				break
-			default:
-				text = step.kind || '未知操作'
-		}
-		return step.page?.index > 0 ? `[Tab ${step.page.index + 1}] ${text}` : text
-	}
-
-	function flowStepToDetail(step) {
-		return {
-			type: step.kind,
-			target: elementLabel(step),
-			value: step.value || step.key || step.url || '',
-			tab: step.page?.index > 0 ? step.page.index + 1 : 1,
-			url: step.url || '',
-		}
-	}
-
-	function urlLabel(url) {
-		if (!url) return ''
-		try {
-			const parsed = new URL(url)
-			return `${parsed.hostname}${parsed.pathname === '/' ? '' : parsed.pathname}`
-		} catch {
-			return url.replace(/^https?:\/\//, '').replace(/\/$/, '')
-		}
-	}
-
-	/** 在每个标签页内按 URL 分组；切换离开后再返回相同标签页/URL 时，可形成新的节点。 */
-	function buildGroupsFromSteps(steps) {
-		// 按页面索引分别追踪最近的 URL。若中间执行过其他步骤后才返回原标签页/URL，
-		// 则开始一个新的连续分组。
-		const groups = []
-		let current = null
-		let currentTab = 0
-		const currentUrlByTab = new Map()
-		for (let i = 0; i < steps.length; i++) {
-			const step = steps[i]
-			const tab = step.page?.index ?? 0
-			if ((step.kind === 'navigate' || step.kind === 'openTab') && step.url) {
-				currentUrlByTab.set(tab, step.url)
-			}
-			const url = currentUrlByTab.get(tab) || ''
-			const key = `${tab}\n${url}`
-			if (!current || current.key !== key) {
-				if (current && current.count > 0) groups.push(current)
-				currentTab = tab
-				current = {
-					id: 'group-' + (++processGroupSequence),
-					name: url ? `Tab ${tab + 1} · ${urlLabel(url)}` : `Tab ${tab + 1}`,
-					count: 0,
-					tab,
-					url,
-					key,
-				}
-			}
-			current.count++
-		}
-		if (current && current.count > 0) groups.push(current)
-		return groups.length ? groups : [{ id: 'group-1', name: '操作步骤', count: steps.length }]
-	}
-	// app.js 的 Process 视图在无 processFlow 的录制项（重启后恢复等）上复用
-	// 同一套“按标签页/URL 分组”，组名来自真实页面而非演示种子。
-	window.buildGroupsFromSteps = buildGroupsFromSteps
-
-	/* ================================================================
-	 * 6. 列表 Run / Delete：启用并接线 IPC
-	 * ================================================================ */
-
-	/** 覆盖列表行操作的禁用规则：Run 需要任务启用且有录制，Delete 不再禁用 */
-	flowRowActionDisabled = function (name, task) {
-		if (name !== 'run') return false
-		const hasRecordings = task && (task.recordingCount || task.recordings?.length || 0) > 0
-		return !task?.enabled || !hasRecordings
-	}
-
-	/** 行操作点击：扩展 Run / Delete */
-	const _origFlowRowsClick = $('flowRows').onclick
-	$('flowRows').onclick = function (e) {
-		const link = e.target.closest('[data-open]')
-		const edit = e.target.closest('[data-action="edit"]')
-		const run = e.target.closest('[data-action="run"]')
-		const del = e.target.closest('[data-action="delete"]')
-		if (link) {
-			e.preventDefault()
-			openDrawer(link.dataset.open, link)
-		} else if (edit) {
-			openDrawer(edit.dataset.code, edit)
-		} else if (run) {
-			runFlow(e.target.closest('[data-code]').dataset.code)
-		} else if (del) {
-			deleteFlow(e.target.closest('[data-code]').dataset.code)
-		}
-	}
-
-	/** Run：打开 Drawer → Design → 用最近录制回放 */
-	// 展平收敛：本文件原有一份 flatFlowSteps 实现，与 app.js 的 executableFlowSteps
-	// 统一到 renderer/flow-graph.js 的唯一实现（含 flattenedStepId 标注）。
+	// 展平收敛：与 workspace/step-format.js 的 executableFlowSteps 是同一实现（graph/flatten.js 的唯一实现，
+	// 含 flattenedStepId 标注）。
 	function flatFlowSteps(steps) {
 		return FlowGraph.flattenFlowSteps(steps).steps
 	}
@@ -1177,7 +63,7 @@
 	 */
 	let activePlaybackScope = null
 	const playbackScopedItem = () => {
-		if (!activePlaybackScope || activeFlowKey !== activePlaybackScope.code) return null
+		if (!activePlaybackScope || appState.activeFlowKey !== activePlaybackScope.code) return null
 		const item = findTestItem()
 		return item && item.id === activePlaybackScope.itemId ? item : null
 	}
@@ -1192,7 +78,7 @@
 		// 避免重新打开原 taskflow 时录制项永远显示"运行中"。
 		const scope = activePlaybackScope
 		if (!scope) return
-		const owner = recordingSessions.get(scope.code)
+		const owner = appState.recordingSessions.get(scope.code)
 		const origin = owner?.items.find((entry) => entry.id === scope.itemId)
 		if (origin) origin.testRunning = false
 		activePlaybackScope = null
@@ -1211,7 +97,7 @@
 			return
 		}
 		state.playbackInFlight = true
-		const code = currentFlow?.code || activeFlowKey
+		const code = appState.currentFlow?.code || appState.activeFlowKey
 		try {
 			const flow = await F.flow.load(item.flowFile)
 			const flat = FlowGraph.flattenFlowSteps(flow?.steps || [])
@@ -1219,7 +105,7 @@
 			item.testFlowIndexById = flat.indexById
 			item.testResults = item.testFlowSteps.map(() => ({ status: 'pending' }))
 			item.testRunning = true
-			activePlaybackScope = { code: activeFlowKey, itemId: item.id }
+			activePlaybackScope = { code: appState.activeFlowKey, itemId: item.id }
 			if (item.testFlowSteps.length) item.testResults[0] = { status: 'running' }
 			item.resultTab = 'Test'
 			renderSummaryWorkspace()
@@ -1266,14 +152,14 @@
 	window.aiContinueFlowlinkTest = async function (item) {
 		if (!item?.recordingId || item.testRunning) return
 		const state = recordingSession()
-		const code = currentFlow?.code || activeFlowKey
+		const code = appState.currentFlow?.code || appState.activeFlowKey
 		const results = item.testResults || []
 		const failedIndex = results.findIndex((result) => result && result.status === 'fail')
 		const fromStepIndex = failedIndex >= 0 ? failedIndex : 0
 		try {
 			item.testRunning = true
 			state.playbackInFlight = true
-			activePlaybackScope = { code: activeFlowKey, itemId: item.id }
+			activePlaybackScope = { code: appState.activeFlowKey, itemId: item.id }
 			renderSummaryWorkspace()
 			const variables = await window.referenceVariablesForReplay(item)
 			const failureSummary = results[fromStepIndex]?.error?.message || ''
@@ -1317,7 +203,7 @@
 			console.warn('[bridge] 忽略跨 taskflow 的 AI 辅助测试启动请求')
 			return
 		}
-		const code = currentFlow?.code || activeFlowKey
+		const code = appState.currentFlow?.code || appState.activeFlowKey
 		assistedLoop = { item, recordingId: item.recordingId, stopRequested: false, aiDoneResolve: null }
 		item.assistedLoopActive = true
 		state.playbackInFlight = true
@@ -1348,7 +234,7 @@
 			item.testResults = item.testFlowSteps.map(() => ({ status: 'pending' }))
 			item.testRunning = true
 			item.resultTab = 'Test'
-			activePlaybackScope = { code: activeFlowKey, itemId: item.id }
+			activePlaybackScope = { code: appState.activeFlowKey, itemId: item.id }
 			if (item.testFlowSteps.length) item.testResults[0] = { status: 'running' }
 			renderSummaryWorkspace()
 			const variables = await window.referenceVariablesForReplay(item)
@@ -1510,7 +396,7 @@
 		if (item.testRunning || recordingSession().playbackInFlight) return
 		if (item.repairInFlight) return
 		item.repairInFlight = true
-		const code = currentFlow?.code || activeFlowKey
+		const code = appState.currentFlow?.code || appState.activeFlowKey
 		const results = item.testResults || []
 		const failedSteps = []
 		for (let index = 0; index < (item.testFlowSteps?.length || 0); index++) {
@@ -1605,10 +491,10 @@
 			// 强制刷新录制列表：按 recordingId 保留现有条目（测试结果与聊天
 			// 都在原对象上），新条目追加进列表。
 			state.detailsLoaded = false
-			await window.loadTaskDetails(code, { force: true })
-			if (currentFlow && currentFlow.code === code) {
-				currentFlow.recordingCount = Math.max(
-					currentFlow.recordingCount || 0,
+			await UI.tasks.profileDrawer.loadTaskDetails(code, { force: true })
+			if (appState.currentFlow && appState.currentFlow.code === code) {
+				appState.currentFlow.recordingCount = Math.max(
+					appState.currentFlow.recordingCount || 0,
 					state.items.filter((entry) => entry.recordingId).length,
 				)
 			}
@@ -1664,186 +550,24 @@
 		}
 	}
 
-	/** 打开 taskflow 工作区时的浏览器重置（全新浏览器语义）：空闲状态下把内嵌
-	 * 浏览器还原为该流程起始 URL 的单一新页，清除跨 taskflow 遗留的标签页与
-	 * 上一轮运行状态；录制/回放进行中不打扰。 */
-	window.resetBrowserToTaskflowStart = async function (code) {
-		if (!code) return
-		const state = recordingSession(code)
-		if (state.stage === 'recording' || state.playbackInFlight) return
-		const item = [...state.items]
-			.reverse()
-			.find((entry) => entry?.recordingId && entry.flowFile)
-		let startUrl = ''
-		if (item) {
-			try {
-				startUrl = (await F.flow.load(item.flowFile))?.meta?.env?.startUrl || ''
-			} catch {
-				// 读不到起始 URL 时走默认地址兜底
-			}
-		}
-		if (!startUrl && typeof recordingTestURL === 'string') startUrl = recordingTestURL
-		if (!startUrl) return
-		// 异步加载流程文件期间可能已有 Test/录制启动；重启前二次确认空闲。
-		if (state.stage === 'recording' || state.playbackInFlight) return
-		try {
-			await F.browser.restart(startUrl)
-		} catch {
-			// 重置失败（含回放已启动被主进程拒绝）不打断工作区打开；
-			// 后续 Record/Test 各自的重置仍会执行。
-		}
-	}
-
-	async function runFlow(code) {
-		const task = flowData.find((f) => f.code === code)
-		if (!task || !(task.recordingCount || task.recordings?.length)) return
-		openDrawer(code, null)
-		showDrawerTab('Design')
-		try {
-			await window.loadTaskDetails(code)
-			const items = recordingSession(code).items
-			const item = items[items.length - 1]
-			if (!item?.recordingId) throw new Error('The task has no saved recordings to run.')
-			// 列表 Run 与 Test 面板共用同一入口：初始化步骤/结果/运行标记并切到
-			// Test 视图后再回放。此前直接调 playback:run，界面没有任何运行反馈，
-			// 回放只在后台执行（步骤事件因 testRunning 未置位而被全部丢弃）。
-			if (typeof window.runFlowlinkTest !== 'function')
-				throw new Error('Test runner is unavailable.')
-			await window.runFlowlinkTest(item)
-		} catch (err) {
-			console.error('[bridge] 回放失败：', err)
-		}
-	}
-
-	/** Delete：应用内模态弹窗确认后调 IPC 删除 */
-	async function deleteFlow(code) {
-		const confirmed = await window.showConfirmDialog(`确定删除 ${code}？此操作不可撤销。`, {
-			confirmLabel: '删除',
-		})
-		if (!confirmed) return
-		try {
-			await F.tasks.remove(code)
-			const idx = flowData.findIndex((f) => f.code === code)
-			if (idx >= 0) flowData.splice(idx, 1)
-			recordingSessions.delete(code)
-			profileDrafts.delete(code)
-			render()
-		} catch (err) {
-			console.error('[bridge] 删除失败：', err)
-			window.showFlowlinkNotice('删除失败：' + err.message, 'warn')
-		}
-	}
-
 	/* ================================================================
-	 * 7. 事件监听：URL 变更 / 录制步骤流 / 回放步骤流
+	 * 主进程事件订阅：浏览器、录制、回放、AI pending
 	 * ================================================================ */
-
-	/** URL 变更 → 更新地址栏 */
-	F.on('browser:urlChanged', ({ url, tabId }) => {
-		// 将原生标签页 ID 还原为会话中的页面对象，再同步共享的活动页面镜像，
-		// 最后刷新可见的地址栏控件。
-		const state = recordingSession()
-		const page = tabId
-			? state.browserTabs.find((item) => item.nativeId === tabId) || activeBrowserPage()
-			: activeBrowserPage()
-		if (!page.nativeId && tabId) page.nativeId = tabId
-		// 原生事件是导航事实来源；同步该页数据后，再由 syncBrowserSession 更新兼容镜像。
-		page.url = url
-		page.draftURL = url
-		syncBrowserSession()
-		const addr = $('recordingAddress')
-		if (addr) addr.value = url
-		if (state.view !== 'analysis') updateBrowserChrome()
-	})
-
-	F.on('browser:tabOpened', async ({ tabId, url, active }) => {
-		// 原生弹窗/打开事件可能独立于界面上的 + 按钮到达；
-		// 按原生 ID 去重，且只有事件明确表示为活动页时才切换。
-		const state = recordingSession()
-		const existing = state.browserTabs.find((item) => item.nativeId === tabId)
-		if (existing) return
-		const page = createBrowserPage(String(url || ''), false)
-		page.nativeId = tabId
-		page.url = String(url || '')
-		page.draftURL = String(url || '')
-		page.history = [String(url || '')]
-		page.historyIndex = 0
-		state.browserTabs.push(page)
-		if (active === true) {
-			// 等待主进程确认切换后再指定活动页；失败也保留新建页以供后续恢复。
-			try {
-				await F.browser.switchTab(tabId)
-			} catch (err) {
-				console.error('[bridge] 切换新标签页失败：', err)
-			}
-			state.activeBrowserTab = page.id
-		} else if (active !== false) {
-			state.activeBrowserTab = page.id
-		}
-		syncBrowserSession()
-		updateBrowserChrome()
-		// 弹窗或原生打开操作会在 CDP 挂接后由引擎记录。
-	})
 
 	// 旧「recording:captureFrame」帧消费已删除：主进程不再有周期性截屏，
 	// 录制画面由 rrweb 事件流落盘后在 Record 标签页回放。
-
-	/** 加载状态 → 更新 reload 按钮 */
-	F.on('browser:loading', ({ loading }) => {
-		const reload = $('recordingReload')
-		if (reload) reload.classList.toggle('loading', loading)
-	})
-
-	F.on('browser:error', ({ errorDescription, url }) => {
-		console.error('[bridge] 浏览器导航失败：', errorDescription, url)
-		const address = $('recordingAddress')
-		if (address) {
-			address.setCustomValidity(errorDescription || 'Navigation failed')
-			address.reportValidity()
-		}
-	})
-
-	/** 录制步骤流 → 更新 pending 计数 */
-	F.on('recording:step', (step) => {
-		// 这里只维护轻量操作计数，供界面回退和空录制判断使用；
-		// 完整的规范步骤以引擎持久化的 Flow 为准。
-		const state = recordingSession()
-		if (state.pending && state.stage === 'recording') {
-			state.pending.actions.push({ type: step.kind })
-			/* 实时更新录制列表里的步骤数（如果有 UI 元素显示） */
-		}
-	})
-
-	/** 录制完成 */
-	F.on('recording:done', ({ recording }) => {
-		console.log('[bridge] 录制完成事件：', recording)
-	})
 
 	/** REFINED 单线演进：pending 暂存通知（主进程 flow:stagePending 成功后广播）。
 	 * AI 面板据此重新检测 pending 并显示 Confirm / Discard 快捷块。 */
 	F.on('ai:pending', (event) => {
 		if (!event || typeof event !== 'object') return
-		const taskCode = event.taskCode || activeFlowKey
+		const taskCode = event.taskCode || appState.activeFlowKey
 		const state = recordingSession(taskCode)
 		const item = state.items.find((entry) => entry.recordingId === event.recordingId)
 		if (item) item.pendingLoaded = false
-		if (typeof window.showFlowlinkNotice === 'function') {
-			window.showFlowlinkNotice('已生成待确认的流程更新，可在 AI 面板 Confirm / Discard')
-		}
-		if (activeFlowKey === taskCode && typeof renderSummaryWorkspace === 'function') {
+		UI.sharedUi.notifications.showFlowlinkNotice('已生成待确认的流程更新，可在 AI 面板 Confirm / Discard')
+		if (appState.activeFlowKey === taskCode && typeof renderSummaryWorkspace === 'function') {
 			renderSummaryWorkspace()
-		}
-	})
-
-	/** 录制错误 */
-	F.on('recording:error', ({ message }) => {
-		console.error('[bridge] 录制错误：', message)
-		const state = recordingSession()
-		if (state.stage === 'recording') {
-			state.pending = null
-			state.stage = 'ready'
-			renderRecordingWorkspace()
-			alert('录制失败：' + message)
 		}
 	})
 
@@ -2121,76 +845,5 @@
 		// 异常终止同样不自动发 AI 消息（「Analyze last failure」预设项按需触发）。
 	})
 
-	/* ================================================================
-	 * 8. Drawer 关闭时隐藏内嵌浏览器
-	 * ================================================================ */
-	const _origCloseDrawer = closeDrawer
-	closeDrawer = async function () {
-		// 拆除抽屉观察器并恢复原始关闭流程前先隐藏原生视图，
-		// 防止它继续覆盖界面。
-		const session = recordingSession()
-		if (session.stage === 'recording') {
-			const empty = !(session.pending?.actions || []).length
-			const message = empty ? EMPTY_RECORDING_MESSAGE : 'Stop recording and close?'
-			if (!(await confirmWorkspaceAction(message))) return
-			await finishBrowserRecording({ skipEmptyConfirmation: true })
-			if (session.stage === 'recording') return
-		} else if (!(await confirmWorkspaceAction('Close this flow?'))) {
-			return
-		}
-		if (!currentFlow && activeFlowKey) {
-			try {
-				// A new taskflow is only a draft until Save; discard every recording
-				// persisted under its temporary generated code when the drawer closes.
-				await F.tasks.remove(activeFlowKey)
-				recordingSessions.delete(activeFlowKey)
-				profileDrafts.delete(activeFlowKey)
-			} catch (err) {
-				console.error('[bridge] 未保存 Taskflow 清理失败：', err)
-				alert('Could not discard this unsaved flow: ' + err.message)
-				return
-			}
-		}
-		hideNativeBrowser()
-		boundsObserver?.disconnect()
-		boundsObserver = null
-		await _origCloseDrawer()
-	}
-	$('close').onclick = () => closeDrawer()
-
-	/* ================================================================
-	 * 9. 窗口大小变化时重新上报 bounds
-	 * ================================================================ */
-	window.addEventListener('resize', () => {
-		if (boundsObserver) reportBrowserBounds()
-	})
-
-	/* ================================================================
-	 * 10. 渲染后强制重报 bounds（AI 面板开合等布局变化兜底）
-	 *
-	 * 浏览器原生视图的位置完全来自上次上报的 #browserFrames 矩形。
-	 * 布局变化（如关闭 AI 面板后 drawer 收回 padding）理论上会被
-	 * ResizeObserver 捕获，但存在收不到回调的边缘情形，导致浏览器
-	 * 一直停在窄宽度、不占据剩余空间。这里在每次工作区渲染后用
-	 * RAF + 延迟双保险强制重新测量上报（reportBrowserBounds 自带
-	 * 矩形缓存去重，重复调用无副作用）。
-	 * ================================================================ */
-	const refreshBoundsAfterPaint = () => {
-		requestAnimationFrame(() => reportBrowserBounds())
-		setTimeout(() => reportBrowserBounds(), 350)
-	}
-	for (const name of ['renderAIPanel', 'renderSummaryWorkspace', 'renderRecordingWorkspace']) {
-		const original = window[name]
-		if (typeof original !== 'function') continue
-		window[name] = function () {
-			const out = original.apply(this, arguments)
-			refreshBoundsAfterPaint()
-			return out
-		}
-	}
-
-	/* ================================================================
-	 * 启动：加载任务列表
-	 * ================================================================ */
-	loadTasksFromStore()
+	taskList.loadTasksFromStore()
 })()

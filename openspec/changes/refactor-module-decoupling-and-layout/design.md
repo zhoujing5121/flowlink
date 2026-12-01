@@ -494,3 +494,39 @@ IPC 契约基线最初从 `preload.ts` 源码提取通道字面量；通道常�
 ## Open Questions
 
 无未决事项。以下在执行期确定并回写本文件：各渲染层模块的最终文件边界（D6 映射为起点）；lint 相关依赖的具体版本与规则选项（以所装版本为准）；CSS 可删除规则的最终清单（走读后交用户确认）。
+
+## 执行期回写：渲染层模块约定（第 4 阶段，2026-11-30 起，随执行回写；截至 4.4）
+
+以下是对 D5、D6、D7、D13 的执行期补充，依据 4.1–4.4 的实际落地；后续任务（4.5–4.12）沿用。
+
+### D5 补充：模块形态与过渡机制
+
+- **模块文件形态**：文件头 JSDoc → 脚本顶层 `"use strict"` → IIFE。`"use strict"` 不写在 IIFE 内：文件头 JSDoc 后面紧跟带括号的函数表达式时，eslint-plugin-jsdoc 会把文件头当成该函数的注释并要求 `@param UI`。模块内部的顺序是：加载期依赖（`UI.require`）→ 声明 → 导出 → 加载即执行的语句（宿主事件订阅、顶层事件绑定）。完整约定写在 `renderer/core/namespace.js` 的文件头。
+- **模块名**：相对 `renderer/` 的路径去掉 `.js`、各段转 camelCase（`tasks/profile-drawer.js` → `UI.tasks.profileDrawer`）。文件头用 `@requires` 标签列出加载期依赖的模块名。
+- **`UI.require` 的两种用法**：`UI.require(父命名空间, "模块名", ["导出1"])` 返回只含所列导出的新对象；省略导出清单时返回模块对象本身。后者用于两类情况——只需要整个模块（如 `const host = UI.require(UI, "host")`），以及循环依赖。
+- **循环依赖的约定**：后加载的一方在加载期按名取用先加载的一方；先加载的一方持有后加载一方的命名空间对象，在调用期取属性（`recordingModules.browserToolbar.updateBrowserChrome()`），不走按名解析。
+- **过渡机制**：模块对仍在 app.js 的函数的引用，写在紧贴 IIFE 之前的 `/* legacy-global: 名字, … */` 里；`eslint.config.js` 据此逐文件放行，`scripts/lint-budget.mjs` 校验该标记与文件实际的未定义引用完全一致（多一个、少一个都失败）。经典脚本（app.js、bridge.js）之间的跨文件全局名同样按文件列出并校验（清单在 `scripts/renderer-legacy-globals.mjs`）。app.js 顶部保留一块"过渡期桥接"别名，让未迁出的代码按原名引用已迁出的符号。
+- **页签注册表**：`UI.workspace.tabs.register({ id, fill(panel, item), reset(item) })`（`workspace/tabs.js`）。`fillResultPanel` 经注册表分发；切换页签时的状态复位由 `resetForTabSwitch(item, nextTab)` 调用离开或进入的页签所注册的 `reset`。过渡期六个页签的注册语句在 app.js。
+- **模块间通知**：目前唯一的事件是 `workspace:rendered`，在 renderRecordingWorkspace、renderSummaryWorkspace、renderAIPanel 的每个出口发出，宿主订阅后重新测量原生浏览器视图的矩形。
+- **目录级模块（graph 目录，4.4 落地）**：`panels/process/graph/` 的五个文件（flatten、numbering、graph-model、swimlane-model、layout）共享一个命名空间叶子 `UI.panels.process.graph`——六个公共函数（flattenFlowSteps、numberingOf、groupDepthOf、buildGraph、buildSwimlane、layoutGraph）与跨文件内部依赖 countExecutable 直接挂在聚合对象上，沿用拆分前 window.FlowGraph 的形状，消费方调用点零改动。跨文件取用走 `UI.require(UI.panels.process, "graph", […])` 的加载期校验；文件头的 `@requires` 按提供文件列出（如 `panels.process.graph.flatten`）。4.12 的结构测试对该目录按"目录级模块"处理：加载清单逐文件校验，`UI.require` 的导出存在性已由加载期校验保证，模块名 → 命名空间叶子的映射对该目录特判。
+
+### D6 补充：已落地的文件边界与状态归属（4.1–4.3）
+
+- **core/state.js** 除 D6 列出的内容外，还承接两个只依赖 appState 的会话访问函数：`profileDraft`（Profile 草稿，原在 tasks 范围）与 `currentAssistantItem`（当前聚焦的录制项）。前者放在 tasks 会让 service-levels 与 profile-drawer 互相依赖。
+- **D6 未指明归属的函数**：`createBrowserSurface` → recording/browser-session.js；`updateRecordingActionButton` → recording/browser-toolbar.js；`stepDetailText` → workspace/step-format.js；AI 浮动开关（`aiDockMarkup`、`bindAIDock`、`syncFloatingAIDock`）与 AI 面板的分栏（`assistantWidthBounds` 等）→ workspace/layout.js。
+- **顶层事件绑定随功能区迁入模块**，而不是等 4.12 才进 boot.js：它们读写模块私有状态（筛选条件、弹层开关），无法留在 app.js。每条绑定只注册回调，加载时不调用任何函数，因此可以先于 app.js 执行。仍留在 app.js 的功能区的绑定不变，入口收口时一并迁入 boot.js。
+- **bridge.js 的消化**：browser:* 与 recording:* 事件订阅随 recording/ 迁出（经 `UI.host.on`）；启动加载（Process Landscape、任务列表）在入口收口前仍由 bridge.js 触发；playback:*、ai:pending 与 Test 编排留给 panels/test、ai/ 的任务。
+- **appState 的内容**（跨功能区读写的会话状态）：flowData、profileDrafts、recordingSessions、activeFlowKey、drawerView、currentFlow、recordingSequence、processGroupSequence、suppressDrawerCancelUntil。只被一个模块读写的状态留在该模块的闭包里（筛选条件、Process Landscape 加载状态、抽屉的触发控件与滚动位置、各面板的私有状态）。
+- **迁入模块的代码**：bridge.js 来源的代码把制表符缩进改为两空格，模块文件只用一种缩进；单引号、无分号的书写风格与 `[bridge]` 日志前缀未动。随函数迁入模块的 `window.flowlink.*` 直接调用改走 `UI.host`；实现迁出后消失的全局钩子：`window.loadTaskDetails`、`window.resetBrowserToTaskflowStart`、`window.buildGroupsFromSteps`。
+
+### D7 补充：宿主接口与删除范围
+
+- 宿主 `browser` 组在 `reportBounds`、`hide` 之外还有 `watchBounds(element)`、`unwatchBounds()`，`reportBounds(force)` 可跳过"矩形未变化"的去重。原 bridge.js 观察器的时机逐处保持：浏览器界面挂载时重建，抽屉关闭时断开，其余隐藏原生视图的调用点不断开。
+- `loadTaskDetails` 不列入宿主接口，实现放在 tasks/profile-drawer.js：它把 IPC 与界面状态（录制项、重绘）揉在一起，按 D7 自己的规则属于业务域。D7 表格中的这一项据此作废。
+- `guideAssistant.steps` 保留：renderAIPanel 在 refine 选项打开时按 `item.steps` 渲染步骤区（上下文可以是 guideAssistant），aiMaterialContext 把它作为建议请求材料上下文的 steps。
+
+### D13 补充：渲染层结构规则的落地要点（供 4.12 实现 `renderer-structure.test.mjs`）
+
+- 模块名由文件路径推导（见 D5 补充）；文件头的 `@requires` 取文件头里第一条标签，其中 `core.namespace` 对每个调用 `UI.require` 的模块隐含成立，命名空间对象形式的依赖（`UI.require(UI, "recording")`）由任一 `recording.<模块>` 满足。
+- 校验内容：每个模块文件在 `index.html` 的脚本列表中恰好出现一次；每个 `UI.require` 的目标模块已加载、导出名存在、且排在当前模块之前；`@requires` 与实际的加载期依赖一致（既不缺也不多）。
+- 过渡期另行校验（已由 lint 承担）：legacy-global 标记与经典脚本放行清单同实际未定义引用完全一致。入口收口后两者归零，由结构测试禁止再次出现。

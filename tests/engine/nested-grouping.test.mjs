@@ -27,10 +27,16 @@ before(async () => {
 	promptGenerationTemplates = JSON.parse(
 		await readFile(join(process.cwd(), 'config', 'prompts.json'), 'utf8'),
 	).generation
-	// flow-graph.js 是 window 全局脚本：垫片后再加载，取 window.FlowGraph。
+	// graph 拆分后是 FlowLinkUI 模块（五个文件共享聚合命名空间 panels.process.graph）：
+	// 垫片 window 后按 index.html 顺序加载 namespace 与五个模块，取聚合导出。
 	globalThis.window = globalThis
-	await bundle('renderer/panels/process/graph/flow-graph.js', 'flow-graph')
-	FlowGraph = globalThis.window.FlowGraph
+	await bundle('renderer/core/namespace.js', 'ui-namespace')
+	await bundle('renderer/panels/process/graph/flatten.js', 'graph-flatten')
+	await bundle('renderer/panels/process/graph/numbering.js', 'graph-numbering')
+	await bundle('renderer/panels/process/graph/graph-model.js', 'graph-model')
+	await bundle('renderer/panels/process/graph/swimlane-model.js', 'graph-swimlane')
+	await bundle('renderer/panels/process/graph/layout.js', 'graph-layout')
+	FlowGraph = globalThis.window.FlowLinkUI.panels.process.graph
 })
 
 after(async () => {

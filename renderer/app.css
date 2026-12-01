@@ -3887,7 +3887,7 @@ body {
 }
 
 /* 容器卡（外层组卡，嵌套分组）：铺满 X6 节点盒，边界由 layoutGraph 的
-   子节点包围盒推导（头部 52 + 内边距 14，见 flow-graph.js CONTAINER_* 常量）；
+   子节点包围盒推导（头部 52 + 内边距 14，见 graph/layout.js CONTAINER_* 常量）；
    内层组卡/步骤卡是独立 cell，几何上落在容器内。 */
 .canvas-group-container {
   width: 100%;
