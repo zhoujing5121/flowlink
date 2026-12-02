@@ -2249,6 +2249,11 @@
     <script src="panels/instruction/instruction-persist.js"></script>
     <script src="panels/instruction/instruction-fields.js"></script>
     <script src="panels/instruction/instruction-panel.js"></script>
+    <!-- panels/reference + panels/metric：reference-files 先创建目录命名空间；
+         window.referenceVariablesForReplay 等回放网关钩子由 reference-files 挂载 -->
+    <script src="panels/reference/reference-files.js"></script>
+    <script src="panels/reference/reference-panel.js"></script>
+    <script src="panels/metric/metric-panel.js"></script>
     <script src="app.js"></script>
     <script src="bridge.js"></script>
   </body>

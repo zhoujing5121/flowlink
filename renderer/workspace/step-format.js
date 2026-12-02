@@ -256,6 +256,20 @@
     return null;
   }
 
+  /**
+   * 为 Flow 取下一个未占用的变量名（prefix_1、prefix_2…）。手动步骤与
+   * Reference 附件变量命名共用。
+   * @param {{ variables?: Array<{ name: string }> }} flow Flow 对象
+   * @param {string} prefix 变量名前缀
+   * @returns {string} 未占用的变量名
+   */
+  function nextFlowVariableName(flow, prefix) {
+    const names = new Set((flow.variables || []).map((variable) => variable.name));
+    let index = 1;
+    while (names.has(`${prefix}_${index}`)) index++;
+    return `${prefix}_${index}`;
+  }
+
   UI.workspace = UI.workspace || {};
   UI.workspace.stepFormat = {
     STEP_KIND_TEXT,
@@ -269,5 +283,6 @@
     buildGroupsFromSteps,
     processStepLabel,
     findGroupDeep,
+    nextFlowVariableName,
   };
 })(window.FlowLinkUI = window.FlowLinkUI || {});

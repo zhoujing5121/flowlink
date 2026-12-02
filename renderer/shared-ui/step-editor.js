@@ -4,18 +4,17 @@
  * 职责边界：被 Process 与 Instruction 两个面板共用的编辑界面，因此放在 shared-ui；
  * 只负责表单与事件到编辑管线的转接，编辑管线本身（字段应用、落盘、回滚）在
  * panels/instruction 与 panels/process。过渡期内多数管线函数仍在 app.js，经
- * legacy-global 标记只保留 nextFlowVariableName（reference 域，仍在 app.js）；
- * panels/instruction 的字段管线与持久化（4.7 迁出）、panels/process 的
- * persistProcessFlow / beginGroupSystemEdit、workspace/stepFormat 的 findGroupDeep、
- * recording 的 beginGroupRecording 经命名空间在调用期取用（本模块先于 workspace、
- * recording 与 panels 加载，见 design D5 补充的循环依赖约定）。
+ * legacy-global 标记已清零：panels/instruction 的字段管线与持久化（4.7 迁出）、
+ * panels/process 的 persistProcessFlow / beginGroupSystemEdit、workspace/stepFormat 的
+ * findGroupDeep / nextFlowVariableName / executableFlowSteps、recording 的
+ * beginGroupRecording 经命名空间在调用期取用（本模块先于 workspace、recording 与
+ * panels 加载，见 design D5 补充的循环依赖约定）。
  * 主要使用方：panels/process（组内加步骤、画布编辑事件）、panels/instruction（插入步骤）。
  * @requires core.namespace, core.dom, core.state
  */
 
 "use strict";
 
-/* legacy-global: nextFlowVariableName */
 (function (UI) {
   const { byId, rowTemplate, escapeHTML } = UI.require(UI.core, "dom", ["byId", "rowTemplate", "escapeHTML"]);
   const { currentAssistantItem } = UI.require(UI.core, "state", ["currentAssistantItem"]);
@@ -307,7 +306,7 @@
           return;
         }
         if (kind === "input") {
-          const name = values.variableName.value.trim() || nextFlowVariableName(item.processFlow, "input");
+          const name = values.variableName.value.trim() || workspaceModules.stepFormat.nextFlowVariableName(item.processFlow, "input");
           if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ||
               (item.processFlow.variables || []).some((variable) => variable.name === name)) {
             showError("Use an unused variable identifier.");
@@ -375,7 +374,7 @@
       if (kind === "dialog") step.action = values.dialogAction.value;
       if (kind === "scroll") step.delta = { x: 0, y: Number(values.deltaY.value) };
       if (kind === "upload") {
-        const name = nextFlowVariableName(item.processFlow, "file");
+        const name = workspaceModules.stepFormat.nextFlowVariableName(item.processFlow, "file");
         item.processFlow.variables ||= [];
         item.processFlow.variables.push({ name, type: "file", secret: false, source: "input" });
         step.files = [`{{${name}}}`];

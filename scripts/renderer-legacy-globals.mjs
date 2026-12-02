@@ -35,7 +35,6 @@ export const classicRendererFiles = [
  * 这是既有问题，留待 Reference 面板拆分时处理，这里只为保持 lint 可通过而放行。
  */
 export const classicRendererGlobals = {
-  "renderer/app.js": ["reference"],
   "renderer/bridge.js": ["appendAIMessage"],
 };
 

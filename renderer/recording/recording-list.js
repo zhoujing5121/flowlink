@@ -11,7 +11,7 @@
 
 "use strict";
 
-/* legacy-global: appendAIMessage, currentAssistantContext, ensureReferenceFiles, referenceSequence, renderAIPanel */
+/* legacy-global: appendAIMessage, currentAssistantContext, renderAIPanel */
 (function (UI) {
   const { byId, rowTemplate } = UI.require(UI.core, "dom", ["byId", "rowTemplate"]);
   const { appState, recordingSession } = UI.require(UI.core, "state", ["appState", "recordingSession"]);
@@ -19,6 +19,8 @@
   const workspaceLayout = UI.require(UI.workspace, "layout");
   const { updateRecordingActionButton } = UI.require(UI.recording, "browserToolbar", ["updateRecordingActionButton"]);
   const recordingModules = UI.require(UI, "recording");
+  // panels/reference 在本模块之后加载：经根在调用期取用（design D5 补充）。
+  const panelsRoot = UI.panels;
   const host = UI.require(UI, "host");
   const { ensureProcessGroups, rebuildItemTestFlow } = UI.require(UI.panels.process, "model", [
     "ensureProcessGroups",
@@ -321,8 +323,8 @@
       return;
     }
     const references = chosen
-      .flatMap((item) => ensureReferenceFiles(item))
-      .map((file) => ({ ...file, id: "reference-" + ++referenceSequence }));
+      .flatMap((item) => panelsRoot.reference.referenceFiles.ensureReferenceFiles(item))
+      .map((file) => ({ ...file, id: "reference-" + ++panelsRoot.reference.referenceFiles.referenceSequence }));
     const combinedSteps = chosen.flatMap((item) => item.steps || []);
     const combinedDetails = chosen.flatMap((item) => item.stepDetails || []);
     const combinedScreenshots = chosen
