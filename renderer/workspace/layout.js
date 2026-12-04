@@ -12,12 +12,12 @@
  * 过渡期：Instruction / Reference / Metric / Test / Record 页签面板与 AI 面板仍在 app.js，
  * 经 legacy-global 标记引用。
  * 主要使用方：tasks/、recording/、panels/*、ai/。
- * @requires core.namespace, core.events, core.dom, core.state, sharedUi.stepEditor, workspace.tabs, panels.process.model, panels.process.panel, panels.instruction.instructionPersist, panels.reference.referencePanel, panels.metric.metricPanel
+ * @requires core.namespace, core.events, core.dom, core.state, sharedUi.stepEditor, workspace.tabs, panels.process.model, panels.process.panel, panels.instruction.instructionPersist, panels.reference.referencePanel, panels.metric.metricPanel, panels.record.recordPanel
  */
 
 "use strict";
 
-/* legacy-global: bindScreenshotZoom, renderAIPanel */
+/* legacy-global: renderAIPanel */
 (function (UI) {
   const { byId } = UI.require(UI.core, "dom", ["byId"]);
   const { appState, recordingSession, currentAssistantItem } = UI.require(UI.core, "state", ["appState", "recordingSession", "currentAssistantItem"]);
@@ -224,11 +224,11 @@
     }
     panelsRoot.reference.referencePanel.bindReferenceFiles();
     panelsRoot.metric.metricPanel.bindMetricPreferences();
-    bindScreenshotZoom();
+    panelsRoot.record.recordPanel.bindScreenshotZoom();
     const tabButtons = tabs.querySelectorAll("[data-summary-tab]");
     // 进入 Test 后自动执行：等浏览器重置完成，且仅在没有进行中的回放时发起一次。
     const autoRunTest = (target) => {
-      if (!target.recordingId || typeof window.runFlowlinkTest !== "function")
+      if (!target.recordingId || !panelsRoot.test?.runController?.runFlowlinkTest)
         return;
       void (async () => {
         if (state.testResetPromise) await state.testResetPromise;
@@ -242,7 +242,7 @@
           state.playbackInFlight
         )
           return;
-        window.runFlowlinkTest(target);
+        panelsRoot.test.runController.runFlowlinkTest(target);
       })();
     };
     tabButtons.forEach((button) => {

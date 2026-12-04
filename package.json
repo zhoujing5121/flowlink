@@ -8,7 +8,7 @@
   "scripts": {
     "build": "node build.mjs",
     "lint": "node scripts/lint-budget.mjs",
-    "test": "node --import tsx --test",
+    "test": "node --import tsx --test \"tests/**/*.test.mjs\" \"tests/**/*.test.ts\"",
     "start": "node scripts/start.mjs",
     "dev": "node scripts/start.mjs --dev",
     "package": "npm run build && electron-packager . FlowLink --platform=win32 --arch=x64 --icon=resources/icon.ico --out=release --overwrite && node package.mjs"

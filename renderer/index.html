@@ -2254,6 +2254,15 @@
     <script src="panels/reference/reference-files.js"></script>
     <script src="panels/reference/reference-panel.js"></script>
     <script src="panels/metric/metric-panel.js"></script>
+    <!-- panels/test：run-controller 先创建目录命名空间并承载运行编排（原 bridge §6）；
+         test-panel 的进度渲染供页签复位与 AI 面板（过渡期别名）使用 -->
+    <script src="panels/test/run-controller.js"></script>
+    <script src="panels/test/test-panel.js"></script>
+    <!-- panels/record：diagnostics → session-player → record-panel 依赖递增；
+         window.__flowlinkRrweb 仅 session-player 触碰（design D3 边界表） -->
+    <script src="panels/record/player-diagnostics.js"></script>
+    <script src="panels/record/session-player.js"></script>
+    <script src="panels/record/record-panel.js"></script>
     <script src="app.js"></script>
     <script src="bridge.js"></script>
   </body>

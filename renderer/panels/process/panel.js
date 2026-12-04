@@ -993,6 +993,22 @@
     });
   }
 
+  // 加载即执行：画布步骤/分组菜单的全局外点关闭（菜单挂在面板内，但点击可能
+  // 落在任何区域；bindProcessMap 内的 canvas.onclick 只覆盖画布内的关闭）。
+  document.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("#canvasStepMenu,#canvasGroupMenu")) return;
+    const stepMenu = document.getElementById("canvasStepMenu");
+    if (stepMenu && !stepMenu.hidden) {
+      stepMenu.hidden = true;
+      stepMenu.dataset.stepIndex = "";
+    }
+    const groupMenu = document.getElementById("canvasGroupMenu");
+    if (groupMenu && !groupMenu.hidden) {
+      groupMenu.hidden = true;
+      groupMenu.dataset.groupId = "";
+    }
+  });
+
   // Process 域的模块叶子；bindProcessMap 由 workspace/layout 在渲染后经
   // 命名空间调用（layout 先于本模块加载，约定见 design D5 补充）。
   UI.panels.process.panel = {

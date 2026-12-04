@@ -112,9 +112,10 @@
       // 列表 Run 与 Test 面板共用同一入口：初始化步骤/结果/运行标记并切到
       // Test 视图后再回放。此前直接调 playback:run，界面没有任何运行反馈，
       // 回放只在后台执行（步骤事件因 testRunning 未置位而被全部丢弃）。
-      if (typeof window.runFlowlinkTest !== 'function')
+      // panels/test 在本模块之后加载：经 panels 根在调用期取用（design D5 补充）。
+      if (!window.FlowLinkUI.panels.test?.runController?.runFlowlinkTest)
         throw new Error('Test runner is unavailable.')
-      await window.runFlowlinkTest(item)
+      await window.FlowLinkUI.panels.test.runController.runFlowlinkTest(item)
     } catch (err) {
       console.error('[bridge] 回放失败：', err)
     }

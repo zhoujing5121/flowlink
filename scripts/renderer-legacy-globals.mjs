@@ -30,12 +30,11 @@ export const classicRendererFiles = [
 
 /**
  * 经典脚本之间的跨文件全局名，按文件列出。
- * `reference` 不是跨文件名：bindReferenceFiles 的一段兜底分支引用了未声明的标识符
- * （该分支被前置的 `dialog.__referenceAttachmentState ||` 短路，实际不会求值）。
- * 这是既有问题，留待 Reference 面板拆分时处理，这里只为保持 lint 可通过而放行。
+ * app.js 与 bridge.js 的过渡期别名已覆盖全部跨文件引用；`reference`（app.js 的
+ * 未声明兜底标识符）已在 4.8 随 bindReferenceFiles 迁入 reference-panel 时修复。
  */
 export const classicRendererGlobals = {
-  "renderer/bridge.js": ["appendAIMessage"],
+  "renderer/bridge.js": [],
 };
 
 /** 递归列出 renderer/ 下全部 .js 文件（assets/ 除外），路径相对仓库根、正斜杠分隔。 */
