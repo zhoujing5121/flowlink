@@ -11,7 +11,7 @@
  *  * 循环依赖：pane 是 ai/ 的第一个模块，兄弟模块在其后加载——pane 对它们的调用
  *  * 经 UI.ai 根在调用期取属性（design D5 补充）；兄弟模块则加载期 require pane。
  *  * 主要使用方：workspace/layout.js 与 recording/recording-list.js（渲染触发，
- *  * 经命名空间调用期取用）、panels/test（AI 接管消息转接）、过渡期的 app.js。
+ *  * 经命名空间调用期取用）、panels/test（AI 接管消息转接）。
  * @requires core.namespace, core.dom, core.state, host, panels.process.model, panels.test.runController, panels.test.testPanel, recording.groupRecording, workspace.layout
  */
 
@@ -45,11 +45,24 @@
   // ai-pane 是 ai/ 目录的第一个模块：创建目录命名空间根；对兄弟模块（快捷动作、
   // 提及、建议、pending）的调用发生在渲染/事件运行期，经根取属性（design D5 补充）。
   const aiModules = UI.ai = UI.ai || {};
+/**
+ * 当前 AI 会话上下文项：聚焦项已分析（有流程材料）用聚焦项，否则回退操作
+ * 指南（guideAssistant）——分析前的提问挂在指南会话里。
+ * @returns {object} 会话上下文录制项
+ */
 function currentAssistantContext() {
   const item = currentAssistantItem();
   return item?.analyzed ? item : recordingSession().guideAssistant;
 }
 
+/**
+ * 保证录制项的会话数据结构（messages/draft）：按「项 id + 是否 Test 页」
+ * 分键，Test 页对话独立（回放诊断等消息不与其他页互通）；仅首个非 Test
+ * 对话继承项上遗留的 chat（chatScopeClaimed 防重复领取）。返回的会话对象
+ * 同时回写 item.chat / item.chatDraft 引用，其余模块直读 item 即可。
+ * @param {object} item 录制项或指南项
+ * @returns {object} 会话数据（{messages, draft}）
+ */
 function ensureAssistantData(item) {
   const state = recordingSession();
   state.aiConversations ??= new Map();
@@ -79,12 +92,24 @@ function ensureAssistantData(item) {
   return conversation;
 }
 
+/**
+ * 写聊天草稿：会话对象与 item 双写（会话是真源，item.chatDraft 供渲染直读）。
+ * @param {object} item 录制项或指南项
+ * @param {string} draft 草稿文本
+ * @returns {void}
+ */
 function setAssistantDraft(item, draft) {
   const conversation = ensureAssistantData(item);
   conversation.draft = draft;
   item.chatDraft = draft;
 }
 
+/**
+ * 附件 id 列表 → 录制项数组：显式传入 id 时按传入解析，否则取会话的
+ * aiAttachments；去重并剔除已不存在的项。
+ * @param {string[]|null} [ids] 附件 id 列表（缺省读 state.aiAttachments）
+ * @returns {object[]} 附件对应的录制项
+ */
 function aiAttachmentItems(ids) {
   const state = recordingSession();
   const list = Array.isArray(ids) ? ids : state.aiAttachments || [];
@@ -96,6 +121,10 @@ function aiAttachmentItems(ids) {
   return resolved;
 }
 
+/**
+ * 渲染输入框下方的附件 chips（@名称 + 移除按钮）；无附件隐藏容器。
+ * @returns {void}
+ */
 function renderAttachmentChips() {
   const state = recordingSession();
   const box = byId("assistantAttachments");
@@ -124,14 +153,24 @@ function renderAttachmentChips() {
 }
 
 let aiPrewarmFired = false;
-// AI 面板一打开就请求主进程预热 Pi（SDK 导入 + 运行时缓存）；只发一次，
-// 之后的首条消息只剩会话创建与网络往返。
+/**
+ * AI 面板一打开就请求主进程预热 Pi（SDK 导入 + 运行时缓存）；只发一次，
+ * 之后的首条消息只剩会话创建与网络往返。
+ * @returns {void}
+ */
 function prewarmPiOnce() {
   if (aiPrewarmFired) return;
   aiPrewarmFired = true;
   host.ai?.prewarm?.().catch(() => {});
 }
 
+/**
+ * AI 面板的编排渲染：开合与聚焦态、Refine 表单（DOM 只建一次，勾选态存
+ * state）、pending 决议块、Test 步骤进度/失败快捷块、聊天区重建与发送键
+ * 三态（发送 / Stop test / Stop generation）、输入与键盘事件接线。每次渲染
+ * 末尾发 workspace:rendered；面板关闭时只同步容器显隐后即返回。
+ * @returns {void}
+ */
 function renderAIPanel() {
   // 分析后助手上下文关联到具体录制项，分析前则关联到操作指南。
   // 是否显示由当前 Design 标签页和 aiOpen 状态共同决定。
@@ -280,7 +319,7 @@ function renderAIPanel() {
       results.filter((result) => result?.status === "pass").length +
       " / " +
       testSteps.length;
-    // 修复链自动回跑轮次（REPAIRED 后自动 Test，最多 2 轮；见 bridge.js）
+    // 修复链自动回跑轮次（REPAIRED 后自动 Test，最多 2 轮；见 panels/test/run-controller.js）
     const roundHeading = stepsHost.querySelector(".test-progress-heading");
     let roundNote = roundHeading.querySelector(".test-round-note");
     if (recording?.autoVerifyRound) {
@@ -608,6 +647,12 @@ function renderAIPanel() {
   UI.core.events.emit("workspace:rendered");
 }
 
+/**
+ * AI 面板聊天诊断日志：经 host.ai.logChat（ai:logChat IPC）写入应用日志。
+ * 只为诊断意图判定/生成链路，链路异常静默不影响聊天本身。
+ * @param {object} payload 日志载荷（kind/text/error 等诊断字段）
+ * @returns {void}
+ */
 function logAiChat(payload) {
   try {
     host.ai.logChat?.(payload);
@@ -616,6 +661,15 @@ function logAiChat(payload) {
   }
 }
 
+/**
+ * 追加一条聊天消息并清空草稿、重渲染（extra 携带 presets/attachments/
+ * thinking/errorDetail 等消息徽章字段）。
+ * @param {object} item 目标录制项或指南项
+ * @param {string} role 消息角色（user/assistant）
+ * @param {string} text 消息文本
+ * @param {object} [extra] 额外消息字段（并入消息对象）
+ * @returns {void}
+ */
 function appendAIMessage(item, role, text, extra = {}) {
   ensureAssistantData(item);
   item.chat.push({ role, text: String(text || ""), ...extra });
@@ -623,6 +677,11 @@ function appendAIMessage(item, role, text, extra = {}) {
   renderAIPanel();
 }
 
+/**
+ * 发送键 / Enter 的实际提交：请求进行中直接忽略（Enter 可绕过禁用的发送
+ * 键，这里兜底），空消息忽略，其余经 invokeAIMerge("input") 进管线。
+ * @returns {void}
+ */
 function submitAssistantMessage() {
   const item = currentAssistantContext();
   // 请求进行中不允许再发（Enter 可绕过禁用的发送键，这里兜底）。
@@ -633,20 +692,6 @@ function submitAssistantMessage() {
   aiModules.aiAdvice.invokeAIMerge("input", message, { attachments: state.aiAttachments });
 }
 
-
-/* ============================================================
- * REFINED 单线演进：pending 暂存与 AI 面板 Confirm / Discard 决议
- *
- * AI 针对已有 REFINED 记录的修改（面板 Refine）暂存为
- * artifacts/<flowId>/pending.json（主进程 flow:stagePending，单槽覆盖）。
- * 生成消息附中文变更清单（复用 diff 函数计算）；AI 面板快捷条出现
- * Confirm / Discard。Confirm（主进程校验 baseVersion → 历史快照 →
- * version+1 覆盖）或 Discard。文件是唯一事实源；重启后仍显示。
- * ============================================================ */
-
-/** pending 检测：一次性加载未决议 pending（文件是事实源）。
- * 读失败按无 pending 处理并标记已加载，避免每次渲染死循环重试；
- * ai:pending 事件与生成方会重置 pendingLoaded 触发重查。 */
 
   // 模块叶子；目录级命名空间 UI.ai 由本模块创建。
   UI.ai.aiPane = { currentAssistantContext, ensureAssistantData, setAssistantDraft, aiAttachmentItems, renderAttachmentChips, prewarmPiOnce, renderAIPanel, logAiChat, appendAIMessage, submitAssistantMessage };

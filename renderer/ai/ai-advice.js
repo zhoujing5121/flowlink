@@ -49,6 +49,13 @@
   ]);
   // pending-update 在本模块之后加载：经根在调用期取 describePendingChanges。
   const aiModules = UI.ai;
+/**
+ * 组装 AI 材料上下文：逐源加载可执行 Flow（失败回退录制摘要 steps，不阻断）
+ * 并投影为纯数据数组（步骤、Flow 元信息、分组、测试结果、来源链），供
+ * advice/generation 提示词 JSON 引用；sourceIndex 是 1 基序号，供模型指代来源。
+ * @param {object[]|null} items 源录制项数组
+ * @returns {Promise<object[]>} 投影后的材料上下文
+ */
 async function aiMaterialContext(items) {
   const result = [];
   for (const [index, item] of (items || []).entries()) {
@@ -76,7 +83,10 @@ async function aiMaterialContext(items) {
 
 /** advice 回复的意图标注解析：行级提取 `INTENT=refine|advice` 并从展示文本
  * 剥离该行（模板要求正文后另起一行输出）。提取失败返回 intent:null，
- * 调用方按 advice 呈现并追加兜底提示句。 */
+ * 调用方按 advice 呈现并追加兜底提示句。
+ * @param {string} rawText Pi 原始回复文本
+ * @returns {{text: string, intent: string|null}} 剥离标注后的正文与意图
+ */
 function parseAdviceIntent(rawText) {
   const lines = String(rawText || "").split(/\r?\n/);
   // 兼容模型加 markdown 修饰/冒号/引号/句号的写法（**INTENT=refine**、INTENT: "advice".）
@@ -91,9 +101,13 @@ function parseAdviceIntent(rawText) {
   return { text: String(rawText || "").trim(), intent: null };
 }
 
-/** AI 面板聊天诊断日志：经 ai:logChat IPC 写入应用日志（ai-chat 模块）。
- * 只为诊断意图判定/生成链路，失败静默不影响聊天本身。 */
 let piPromptTemplatesCache = null;
+/**
+ * 读取 Pi 提示词模板配置（host.ai.promptTemplates），首次成功后缓存。
+ * 缺失或不完整（advice.prompt / advice.defaults 缺项）直接抛错——模板是
+ * advice 链路的硬依赖，静默降级只会让模型拿到残缺指令。
+ * @returns {Promise<object>} 模板配置（含 advice.prompt 与 advice.defaults）
+ */
 async function piPromptTemplates() {
   if (piPromptTemplatesCache) return piPromptTemplatesCache;
   const bridge = host.ai;
@@ -106,6 +120,13 @@ async function piPromptTemplates() {
   return templates;
 }
 
+/**
+ * 展开 Pi 提示词模板的 {{key}} 占位符；缺值的占位符直接抛错（模板与取值的
+ * 契约由 config/prompts.json 决定，静默留空会让模型拿到残缺指令）。
+ * @param {string} template 模板文本
+ * @param {Record<string, string>} values 占位符取值表
+ * @returns {string} 展开后的提示词
+ */
 function formatPiTemplate(template, values) {
   return String(template || "").replace(/\{\{(\w+)\}\}/g, (match, key) => {
     const value = values[key];
@@ -121,6 +142,17 @@ function formatPiTemplate(template, values) {
 const ADVICE_INTENT_FALLBACK_HINT =
   "如需直接生成新版本，请明确说明或使用 Refine 表单。";
 
+/**
+ * advice 主调用：取模板、组装材料与对话历史（最近 8 条，各段截断防爆量）、
+ * 经 host.ai.prompt 请求 Pi（120s 超时），原始回复先落诊断日志再解析
+ * INTENT 标注。
+ * @param {object} item 发起会话的助手上下文项
+ * @param {object[]} sourceItems 材料来源录制项
+ * @param {string} userRequest 用户请求（空给默认审查语）
+ * @param {string} mode 意图提示模式（material-refinement / replay-failure 等）
+ * @param {object} extraContext 失败回放等执行上下文（JSON 进提示词）
+ * @returns {Promise<{text: string, intent: string|null}>} 正文与解析出的意图
+ */
 async function askPiForAdvice(item, sourceItems, userRequest, mode, extraContext = {}) {
   const bridge = host.ai;
   if (!bridge?.prompt) throw new Error("FlowLink Pi SDK bridge is unavailable.");
@@ -139,11 +171,19 @@ async function askPiForAdvice(item, sourceItems, userRequest, mode, extraContext
   return parseAdviceIntent(result.text);
 }
 
-/** 执行方式判定 sidecar → 聊天展示段：人工步骤逐条给理由，自动只给汇总计数。 */
+/** 执行方式判定 sidecar → 聊天展示段：人工步骤逐条给理由，自动只给汇总计数。
+ * @param {object} result 生成结果（含 executionDecisions 与 flow.steps）
+ * @returns {string} 追加到消息末尾的文本段；无判定为空串
+ */
 function describeExecutionDecisions(result) {
   const decisions = Array.isArray(result?.executionDecisions) ? result.executionDecisions : [];
   if (!decisions.length) return "";
   const labelById = new Map();
+  /**
+   * 递归收集全部步骤（含组内）的 id → 展示名映射，供人工步骤行显示标签。
+   * @param {object[]} steps 步骤列表（group 步骤递归展开）
+   * @returns {void}
+   */
   const walk = (steps) => {
     for (const step of steps || []) {
       if (step.kind === "group") walk(step.steps);
@@ -166,6 +206,15 @@ function describeExecutionDecisions(result) {
   return `\n\n执行方式判定（${automatedCount} 步自动 / ${manual.length} 步人工）：\n${lines.join("\n")}`;
 }
 
+/**
+ * 合并/生成/自由输入的统一入口（busy 守卫 + 管线执行 + 忙碌复位）：同一
+ * 会话请求进行中直接忽略（发送键已禁用，这里兜底快捷按钮/Enter）；busy
+ * 置位期间 composer 发送键切换为 Stop generation，finally 复位并重渲染。
+ * @param {string} option 触发来源（merge/generate/optimize/input）
+ * @param {string} prompt 用户请求文本（空时按 option 取默认语）
+ * @param {object} [extra] 附加参数（forceMaterial/refinePresets/attachments 等）
+ * @returns {Promise<void>}
+ */
 async function invokeAIMerge(option, prompt, extra = {}) {
   const item = currentAssistantContext();
   const conversation = ensureAssistantData(item);
@@ -180,6 +229,16 @@ async function invokeAIMerge(option, prompt, extra = {}) {
   }
 }
 
+/**
+ * busy 守卫内的实际管线：先把用户消息（含预设/附件徽章）写入聊天并渲染；
+ * forceMaterial 路径直接生成；聊天路径先经 askPiForAdvice 意图判定，
+ * refine 意图续接 generateRefinedMaterial，advice/解析失败按建议呈现。
+ * 各失败路径把 thinking 占位消息替换为错误文案（用户取消呈现“已停止”）。
+ * @param {string} option 触发来源
+ * @param {string} prompt 用户请求文本
+ * @param {object} [extra] 附加参数
+ * @returns {Promise<void>}
+ */
 async function invokeAIMergeRequest(option, prompt, extra = {}) {
   const state = recordingSession(),
     recording = currentAssistantItem(),
@@ -268,6 +327,12 @@ async function invokeAIMergeRequest(option, prompt, extra = {}) {
       : item !== state.guideAssistant && item.analyzed
         ? [item]
         : [];
+  /**
+   * 替换最后一条 assistant 占位消息（"Pi is reviewing…"）为新文案并重渲染；
+   * 占位不在（已被替换或被清空）时改为追加新消息。
+   * @param {string} text 新文案
+   * @returns {void}
+   */
   const replaceLast = (text) => {
     const last = item.chat[item.chat.length - 1];
     if (last?.role === "assistant" && last.text.startsWith("Pi is reviewing")) {
@@ -348,11 +413,25 @@ async function invokeAIMergeRequest(option, prompt, extra = {}) {
   }
 }
 
+/**
+ * 「Analyze last failure」等显式建议入口：校验来源归属与会话时效后，切焦点、
+ * 开 AI 面板，按模式取默认提示词（或调用方给的 reason）发起 advice 请求，
+ * 剥离 INTENT 标注后按建议呈现（不做 refine 分流）。会话已切换时只把消息
+ * 留在源录制项的聊天里，绝不动当前会话的焦点/面板/渲染。
+ * @param {{mode?: string, items?: object[], reason?: string, failureContext?: object}} [params]
+ *   入口参数：mode 决定默认提示词与意图模式，items 为来源录制项
+ * @returns {Promise<void>}
+ */
 async function startAIAdvice({ mode, items, reason, failureContext } = {}) {
   const state = recordingSession();
   // 失败回放的诊断可能在用户关闭本 taskflow、切到新的 taskflow 之后才返回；
   // recordingSession() 会解析成新会话。会话守卫：只有发起时的会话仍是当前会话
   // 才允许改焦点/打开 AI 面板/触发渲染，否则只把消息留在源录制项的聊天里。
+  /**
+   * 会话守卫：只有发起时的会话仍是当前会话才允许改焦点/开面板/触发渲染
+   * （失败回放的诊断可能在用户切到其他 taskflow 后才返回）。
+   * @returns {boolean} 仍是发起时的会话为 true
+   */
   const stillCurrent = () => recordingSession() === state;
   const sources = (items || []).filter(Boolean);
   if (!sources.length) return;
@@ -407,6 +486,12 @@ async function startAIAdvice({ mode, items, reason, failureContext } = {}) {
 // 停录后零自动 AI：bridge 停录路径不再调用 recording-complete 模式（round5）。
 window.startFlowLinkAIAdvice = startAIAdvice;
 
+/**
+ * 中文/阿拉伯数字步骤序号解析（“步骤 3”“第三步”→ 0 基下标）。本模块叶子
+ * 未导出它、全仓亦无调用方；保留待用户决定去留，新代码不要引用。
+ * @param {string} text 用户输入文本
+ * @returns {number|null} 0 基步骤下标；解析失败为 null
+ */
 function requestedStep(text) {
   const m =
     text.match(

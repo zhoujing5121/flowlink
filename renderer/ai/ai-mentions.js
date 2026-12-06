@@ -21,6 +21,11 @@
   ]);
 const mentionPickerState = { open: false, items: [], active: 0, tokenStart: 0, caret: 0 };
 
+/**
+ * 按查询串过滤当前会话的录制项为 @ 候选（无查询给全部，小写包含匹配，最多 8 条）。
+ * @param {string} query @ 后的已输入文本
+ * @returns {object[]} 候选录制项数组
+ */
 function mentionCandidates(query) {
   const state = recordingSession();
   const q = String(query || "").toLowerCase();
@@ -29,6 +34,12 @@ function mentionCandidates(query) {
     .slice(0, 8);
 }
 
+/**
+ * 从输入框光标处解析 @ 提及前缀：光标前紧邻 `(^|\s)@词` 即命中。
+ * 选区非折叠（selectionStart ≠ selectionEnd）时返回 null——用户在拖选时不该弹候选。
+ * @param {HTMLTextAreaElement|null} input 聊天输入框
+ * @returns {{tokenStart: number, query: string, caret: number}|null} 命中信息；未命中为 null
+ */
 function mentionQueryAtCaret(input) {
   if (!input) return null;
   const caret = input.selectionStart ?? input.value.length;
@@ -39,6 +50,13 @@ function mentionQueryAtCaret(input) {
   return { tokenStart: caret - match[2].length - 1, query: match[2], caret };
 }
 
+/**
+ * 渲染单条 @ 候选行（mentionOptionTemplate）：名称 + Refined/Record 徽章，
+ * 高亮态取 mentionPickerState.active。
+ * @param {object} item 候选录制项
+ * @param {number} index 候选序号（写进 data-mention-index 供点击命中）
+ * @returns {Element} 候选行节点（未挂载）
+ */
 function mentionOptionNode(item, index) {
   const option = rowTemplate("mentionOptionTemplate").cloneNode(true);
   const active = index === mentionPickerState.active;
@@ -52,6 +70,12 @@ function mentionOptionNode(item, index) {
   return option;
 }
 
+/**
+ * 维护 @ 选择器开合与候选：按光标处查询刷新候选列表，键盘焦点重置到首项；
+ * 无命中即收起。每次输入事件调用。
+ * @param {HTMLTextAreaElement} input 聊天输入框
+ * @returns {void}
+ */
 function updateMentionPicker(input) {
   const picker = byId("mentionPicker");
   if (!picker) return;
@@ -76,6 +100,10 @@ function updateMentionPicker(input) {
   }
 }
 
+/**
+ * 收起 @ 选择器并清空候选状态（选中候选、Esc、面板重渲染都会走到）。
+ * @returns {void}
+ */
 function closeMentionPicker() {
   mentionPickerState.open = false;
   mentionPickerState.items = [];
@@ -88,6 +116,12 @@ function closeMentionPicker() {
   }
 }
 
+/**
+ * 选中候选：录制 id 进 aiAttachments（去重），从输入框删除 @ 词元，
+ * 关选择器、重渲染并把光标恢复到删除处（便于继续输入）。
+ * @param {object} item 被选中的录制项
+ * @returns {void}
+ */
 function chooseMention(item) {
   const state = recordingSession();
   const id = item.recordingId || item.id;
@@ -112,6 +146,11 @@ function chooseMention(item) {
   }
 }
 
+/**
+ * 绑定选择器的点击选择：picker DOM 随面板重建，renderAIPanel 每次渲染后
+ * 调用，用 onclick 覆盖绑定，不产生重复监听。
+ * @returns {void}
+ */
 function bindMentionPicker() {
   const picker = byId("mentionPicker");
   if (!picker) return;

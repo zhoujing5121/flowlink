@@ -28,6 +28,17 @@
   ]);
   // pending-update 在本模块之后加载：经根在调用期取 describePendingChanges。
   const aiModules = UI.ai;
+/**
+ * Refine 合并管线的生成段：主进程 generateFlow 完成投影/提示词/schema 校验后，
+ * 按 sources 分流——唯一已有 REFINED 记录 → stagePending 暂存为该记录的
+ * pending 更新（AI 面板 Confirm/Discard 决议）；多来源合并或原始录制 →
+ * persistMerged 生成新 REFINED 条目（视图缓存全部重置，从新 flowFile 重新
+ * 水化）。两条路径都把 AI 消息写入对应会话并切换焦点；失败抛给调用方呈现。
+ * @param {object[]|null} sourceItems 源录制项（空则回退 parentItem）
+ * @param {string} request 用户请求文本
+ * @param {object|null} parentItem 发起会话的助手上下文项
+ * @returns {Promise<object>} 生成结果条目（pending 目标或新 REFINED 录制项）
+ */
 async function generateRefinedMaterial(sourceItems, request, parentItem) {
   const sources = sourceItems?.length ? sourceItems : [parentItem].filter(Boolean);
   if (!sources.length) throw new Error("Select at least one material to refine.");
@@ -144,15 +155,16 @@ async function generateRefinedMaterial(sourceItems, request, parentItem) {
   return refined;
 }
 
-/** Pi 请求被用户主动停止（pi:stop 的拒绝消息）判定：各 catch 据此呈现“已停止”。 */
+/**
+ * Pi 请求被用户主动停止（pi:stop 的拒绝消息）判定：各 catch 据此呈现“已停止”。
+ * @param {unknown} error 捕获的错误（Error 实例或字符串）
+ * @returns {boolean} 用户主动取消为 true
+ */
 function isAiCancelError(error) {
   return String(error instanceof Error ? error.message : error).includes(
     "cancelled by user",
   );
 }
-
-// 会话级忙碌标记：整个 AI 请求（advice + 后续生成）期间为真，
-// composer 发送键切换为旋转忙碌指示并禁用；finally 兜底清理，任何失败路径都能复位。
 
   // 模块叶子。
   UI.ai.aiGeneration = { generateRefinedMaterial, isAiCancelError };

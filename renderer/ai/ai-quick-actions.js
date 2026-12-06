@@ -28,7 +28,13 @@ const REFINE_PRESETS = [
   "Move repeated text inputs into Reference variables",
 ];
 
-// 已勾选预设 → 可移除 chips（局部刷新，不触发面板重渲染）。
+/**
+ * 已勾选预设 → 可移除 chips（局部刷新，不触发面板重渲染）：勾选态存
+ * state.aiRefinePresetIndices，chip 的 × 移除后只回调本函数刷新。
+ * @param {HTMLElement} quickHost 快捷动作区容器
+ * @param {object} state 当前录制会话状态
+ * @returns {void}
+ */
 function renderRefineChips(quickHost, state) {
   const chipsHost = quickHost.querySelector("[data-refine-chips]");
   if (!chipsHost) return;
@@ -59,7 +65,11 @@ function renderRefineChips(quickHost, state) {
   );
 }
 
-// Test 失败预设项：点击才把失败上下文发给 AI（复用 replayFailure 默认文案）。
+/**
+ * Test 失败预设项「Analyze last failure」：点击才把失败上下文发给 AI
+ * （replay-failure 模式，复用模板的 replayFailure 默认文案）；无失败结果时静默。
+ * @returns {void}
+ */
 function analyzeLastFailure() {
   const recording = currentAssistantItem();
   if (!recording) return;
@@ -75,6 +85,12 @@ function analyzeLastFailure() {
   });
 }
 
+/**
+ * Refine 表单提交：勾选预设 + 自由文本组装多行结构化指令（每勾选项一行
+ * “- <preset>”，空行后自由文本；全空给兜底指令），来源快照一次性使用后清空，
+ * 经 invokeAIMerge(forceMaterial) 进入必生成管线。
+ * @returns {void}
+ */
 function submitRefineOptions() {
   const state = recordingSession();
   // 勾选态存在 state（aiRefinePresetIndices），DOM 重建不丢；提交时组装
@@ -103,9 +119,6 @@ function submitRefineOptions() {
     refineSources,
   });
 }
-
-/* ---------------- @ 提及与附件（录制 id 进 UI 状态，Flow 载荷只在主进程组装） ---------------- */
-
 
   // 模块叶子。
   UI.ai.aiQuickActions = { REFINE_PRESETS, renderRefineChips, analyzeLastFailure, submitRefineOptions };

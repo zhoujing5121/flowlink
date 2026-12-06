@@ -28,6 +28,13 @@
     "invalidateReferenceVariables",
   ]);
   const { appendAIMessage, renderAIPanel } = UI.require(UI.ai, "aiPane", ["appendAIMessage", "renderAIPanel"]);
+/**
+ * 从磁盘水合未决议 pending（文件是事实源）：读失败按无 pending 处理但仍
+ * 置 pendingLoaded=true——渲染层的按需水合只在 pendingLoaded=false 时触发，
+ * 不置位会每次渲染死循环重试。
+ * @param {object} item 目标录制项
+ * @returns {Promise<boolean>} 水合已执行（含读失败）为 true；缺 recordingId/flowFile 为 false
+ */
 async function hydratePendingUpdate(item) {
   if (!item?.recordingId || !item.flowFile) return false;
     const taskCode = appState.currentFlow?.code || appState.activeFlowKey;
@@ -60,6 +67,12 @@ const PROPOSAL_DIFF_FIELDS = [
   "to", "delta",
 ];
 
+/**
+ * 单步骤的字段级签名（PROPOSAL_DIFF_FIELDS 投影后 JSON 序列化）：签名相同
+ * 即认为步骤未变。
+ * @param {object} step 步骤对象
+ * @returns {string} 签名串
+ */
 function proposalStepSignature(step) {
   const picked = {};
   for (const field of PROPOSAL_DIFF_FIELDS) {
@@ -69,10 +82,19 @@ function proposalStepSignature(step) {
 }
 
 /** 提案差异：以扁平 stepId + 顶层组 id 对齐。返回
- * {added, removed, changed, groupAdded, groupRemoved, groupChanged}（均为 Set）。 */
+ * {added, removed, changed, groupAdded, groupRemoved, groupChanged}（均为 Set）。
+ * @param {object|null} currentFlow 当前正式 Flow
+ * @param {object|null} proposalFlow 提案（待确认）Flow
+ * @returns {{added: Set<string>, removed: Set<string>, changed: Set<string>, groupAdded: Set<string>, groupRemoved: Set<string>, groupChanged: Set<string>}} 差异集合
+ */
 function computeProposalDiff(currentFlow, proposalFlow) {
   const currentFlat = flattenFlowSteps(currentFlow?.steps || []);
   const proposalFlat = flattenFlowSteps(proposalFlow?.steps || []);
+  /**
+   * 扁平步骤 → id 映射（差异对齐键）。
+   * @param {object} flat flattenFlowSteps 的结果
+   * @returns {Map<string, object>} flattenedStepId → step
+   */
   const stepsById = (flat) =>
     new Map(flat.entries.map((entry) => [entry.flattenedStepId, entry.step]));
   const currentSteps = stepsById(currentFlat);
@@ -88,8 +110,18 @@ function computeProposalDiff(currentFlow, proposalFlow) {
   }
   for (const id of currentSteps.keys()) if (!proposalSteps.has(id)) removed.add(id);
   // 分组收集覆盖全部层级（嵌套组增删改名同样进变更清单；id 全 Flow 唯一）。
+  /**
+   * 递归收集全部层级的分组（id → group），分组增删改名以此对齐。
+   * @param {object|null} flow Flow 对象
+   * @returns {Map<string, object>} 分组 id → 分组步骤
+   */
   const groupsOf = (flow) => {
     const map = new Map();
+    /**
+     * 先序遍历步骤列表收集分组（嵌套组同样进映射）。
+     * @param {object[]} list 步骤列表
+     * @returns {void}
+     */
     const walk = (list) => {
       for (const step of list || []) {
         if (step?.kind !== "group") continue;
@@ -116,6 +148,13 @@ function computeProposalDiff(currentFlow, proposalFlow) {
   for (const id of currentGroups.keys())
     if (!proposalGroups.has(id)) groupRemoved.add(id);
   // 组内任一步骤差异（或组被增删）→ 该组卡描黄（同 id 内容有变化）。
+  /**
+   * 组内任一步骤差异 → 该组记入 groupChanged（组自身没改但内容变了也要进
+   * 变更清单）。
+   * @param {object} flat flattenFlowSteps 的结果
+   * @param {Set<string>} idSet 差异步骤 id 集合
+   * @returns {void}
+   */
   const markGroupChangedByStep = (flat, idSet) => {
     for (const entry of flat.entries) {
       const gid = entry.groupId;
@@ -129,14 +168,28 @@ function computeProposalDiff(currentFlow, proposalFlow) {
   return { added, removed, changed, groupAdded, groupRemoved, groupChanged };
 }
 
+/**
+ * pending 来源 → 展示文案（AI 面板决议块 tooltip 用）。
+ * @param {string} source 暂存来源（takeover-repair / refine）
+ * @returns {string} 中文来源文案
+ */
 function pendingSourceText(source) {
   return source === "takeover-repair" ? "AI 接管后自动修复" : "AI 面板 Refine";
 }
 
 /** pending 变更清单文本：相对正式版本的分组增删改名、步骤增删改（带步骤名），
- * 网关/分支变化（condition 步骤的增删改）单列。复用 computeProposalDiff 对齐。 */
+ * 网关/分支变化（condition 步骤的增删改）单列。复用 computeProposalDiff 对齐。
+ * @param {object|null} currentFlow 当前正式 Flow
+ * @param {object|null} pendingFlow 待确认 Flow
+ * @returns {string} 多行中文清单；无差异为空串
+ */
 function describePendingChanges(currentFlow, pendingFlow) {
   const diff = computeProposalDiff(currentFlow, pendingFlow);
+  /**
+   * 扁平步骤 → id 映射（清单里展示名取自这里）。
+   * @param {object|null} flow Flow 对象
+   * @returns {Map<string, object>} flattenedStepId → step
+   */
   const flatStepsOf = (flow) =>
     new Map(
       flattenFlowSteps(flow?.steps || []).entries.map((entry) => [
@@ -146,10 +199,26 @@ function describePendingChanges(currentFlow, pendingFlow) {
     );
   const currentSteps = flatStepsOf(currentFlow);
   const pendingSteps = flatStepsOf(pendingFlow);
+  /**
+   * 步骤/分组的展示名：label → kind → 兜底（id 或传入 fallback）。
+   * @param {object|null} step 步骤或分组对象
+   * @param {string} fallback 展示名兜底（通常是 id）
+   * @returns {string} 展示名
+   */
   const nameOf = (step, fallback) =>
     String(step?.label || step?.kind || fallback || "").trim() || fallback || "";
+  /**
+   * 递归收集全部层级的分组（同 computeProposalDiff 内的实现）。
+   * @param {object|null} flow Flow 对象
+   * @returns {Map<string, object>} 分组 id → 分组步骤
+   */
   const groupsOf = (flow) => {
     const map = new Map();
+    /**
+     * 先序遍历步骤列表收集分组。
+     * @param {object[]} list 步骤列表
+     * @returns {void}
+     */
     const walk = (list) => {
       for (const step of list || []) {
         if (step?.kind !== "group") continue;
@@ -184,6 +253,12 @@ function describePendingChanges(currentFlow, pendingFlow) {
     .filter(Boolean);
   if (renamed.length) lines.push("分组改名：" + renamed.join("、"));
 
+  /**
+   * id 集合 → 顿号分隔的展示名串（condition 步骤剔除——网关变化单列）。
+   * @param {Set<string>} ids 步骤 id 集合
+   * @param {Map<string, object>} from 取展示名的步骤映射
+   * @returns {string} 名称串；无条目为空串
+   */
   const listNames = (ids, from) =>
     [...ids]
       .filter((id) => from.get(id)?.kind !== "condition")
@@ -218,7 +293,10 @@ function describePendingChanges(currentFlow, pendingFlow) {
 }
 
 /** Confirm：主进程校验 baseVersion → 存历史快照 → version+1 覆盖正式 Flow →
- * 清 pending 与标记。成功后重载 processFlow（Test/Process/Instruction 随之刷新）。 */
+ * 清 pending 与标记。成功后重载 processFlow（Test/Process/Instruction 随之刷新）。
+ * @param {object} item 目标录制项
+ * @returns {Promise<void>}
+ */
 async function confirmPendingUpdate(item) {
   if (!item?.recordingId || item.pendingResolving) return;
   const taskCode = appState.currentFlow?.code || appState.activeFlowKey;
@@ -254,7 +332,10 @@ async function confirmPendingUpdate(item) {
   }
 }
 
-/** Discard：删 pending 文件与标记，流程保持当前版本。 */
+/** Discard：删 pending 文件与标记，流程保持当前版本。
+ * @param {object} item 目标录制项
+ * @returns {Promise<void>}
+ */
 async function discardPendingUpdate(item) {
   if (!item?.recordingId || item.pendingResolving) return;
   const taskCode = appState.currentFlow?.code || appState.activeFlowKey;
