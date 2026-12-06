@@ -549,7 +549,6 @@
   // 旧「recording:captureFrame」帧消费已删除：主进程不再有周期性截屏，
   // 录制画面由 rrweb 事件流落盘后在 Record 标签页回放。
 
-  /** REFINED 单线演进：pending 暂存通知（主进程 flow:stagePending 成功后广播）。
   F.on('playback:step', (r) => {
     // 将每条流式结果应用到正在运行的测试项：优先按 stepId 精确对齐
     // （分支跳过后执行顺序与展示顺序不一致，顺序启发式会错位），
