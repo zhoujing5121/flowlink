@@ -7,12 +7,11 @@
  * 不负责：步骤的编辑与持久化（panels/instruction、panels/process）。
  * 主要使用方：recording/*、tasks/profile-drawer.js（loadTaskDetails）、panels/*、ai/，
  * 以及过渡期的 app.js。
- * @requires core.namespace, core.state, panels.process.graph.flatten
+ * @requires core.namespace, core.state, panels.process.graph
  */
 
 "use strict";
 
-/* legacy-global: ensureAssistantData */
 (function (UI) {
   const { appState } = UI.require(UI.core, "state", ["appState"]);
   // 展平的唯一实现：panels/process/graph 五个文件共享的聚合命名空间。
@@ -55,7 +54,7 @@
 
   // 可编辑字段遵循提供的 Steps 参考内容，数据仅保存在当前录制项中。
   function ensureStepDetails(item) {
-    ensureAssistantData(item);
+    UI.ai.aiPane.ensureAssistantData(item);
     if (!item.stepDetails || item.stepDetails.length !== item.steps.length)
       item.stepDetails = item.steps.map((text, index) => ({
         type:

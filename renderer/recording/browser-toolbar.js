@@ -7,7 +7,7 @@
  * 不决定导航目标、不管理录制状态。
  * 循环依赖：停止录制属于 recordingControls（在本模块之后加载），经命名空间在调用期解析。
  * 主要使用方：workspace/layout.js（挂载）、recording/*（页面状态变化后刷新工具栏）。
- * @requires core.namespace, core.dom, core.state, core.format, host.hostApi, workspace.layout, recording.browserSession
+ * @requires core.namespace, core.dom, core.format, core.state, host, recording, recording.browserSession, workspace.layout
  */
 
 "use strict";

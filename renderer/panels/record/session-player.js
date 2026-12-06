@@ -9,6 +9,7 @@
  *  * 会话与诊断状态；rrwebPlayerNotice / rrwebTimeLabel 是挂载期的小工具。
  *  * 不负责：诊断报告（player-diagnostics.js）、面板填充（record-panel.js）。
  *  * 主要使用方：record-panel.js（fillRecordPanel 挂载/卸载回放）。
+ * @requires core.namespace, host, panels.record.playerDiagnostics, sharedUi.notifications
  */
 
 "use strict";

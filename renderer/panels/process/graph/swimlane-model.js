@@ -9,7 +9,7 @@
  * dagre 布局（layout.js）；不碰 DOM。
  * 主要使用方：app.js 的 Process 泳道视图（过渡期经过渡期别名 FlowGraph）与
  * tests/renderer/panels/process/graph/swimlane-levels 回归测试。
- * @requires panels.process.graph.flatten, panels.process.graph.numbering
+ * @requires core.namespace, panels.process.graph, panels.process.graph.flatten, panels.process.graph.numbering
  */
 
 "use strict";

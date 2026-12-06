@@ -7,7 +7,7 @@
  * 循环依赖：分组重录的收尾 finishGroupRecording 在本模块之后加载，经命名空间在调用期解析
  * （原有的 typeof 存在性判断保留）。
  * 主要使用方：recording/*、tasks/profile-drawer.js（关闭抽屉时结束录制）。
- * @requires core.namespace, core.dom, core.state, core.format, host.hostApi, sharedUi.dialogs, workspace.stepFormat, workspace.layout, recording.browserSession, recording.browserToolbar
+ * @requires core.namespace, core.dom, core.format, core.state, host, recording, recording.browserSession, recording.browserToolbar, sharedUi.dialogs, workspace.layout, workspace.stepFormat
  */
 
 "use strict";

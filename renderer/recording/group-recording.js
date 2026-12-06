@@ -5,12 +5,11 @@
  * 替换或插入原 Flow 并落盘（经 panels/process/model 的 persistProcessFlow）。
  * beginNodeRecording / finishNodeRecording 是旧的"单节点重录"路径，Electron 下没有调用方。
  * 主要使用方：panels/process、panels/instruction、ai/（经 beginGroupRecording），以及录制收尾。
- * @requires core.namespace, core.dom, core.state, host.hostApi, sharedUi.dialogs, workspace.stepFormat, workspace.layout, recording.browserToolbar, recording.recordingList, recording.recordingControls, panels.process.model
+ * @requires core.namespace, core.dom, core.state, host, panels.process.model, recording.browserToolbar, recording.recordingControls, recording.recordingList, sharedUi.dialogs, workspace.layout, workspace.stepFormat
  */
 
 "use strict";
 
-/* legacy-global: ensureAssistantData */
 (function (UI) {
   const { byId } = UI.require(UI.core, "dom", ["byId"]);
   const { appState, recordingSession, activeBrowserPage, syncBrowserSession, recordingTestURL } = UI.require(UI.core, "state", ["appState", "recordingSession", "activeBrowserPage", "syncBrowserSession", "recordingTestURL"]);
@@ -76,7 +75,7 @@
       workspaceLayout.renderRecordingWorkspace();
       return;
     }
-    ensureAssistantData(item);
+    UI.ai.aiPane.ensureAssistantData(item);
     if (pending.groupId) {
       finishGroupRecording(state, pending, item);
       return;
@@ -313,7 +312,7 @@
       state.stage = "done";
       state.pending = null;
       workspaceLayout.renderRecordingWorkspace();
-      if (window.flowlink?.browser?.hide) window.flowlink.browser.hide();
+      host.browser.hide().catch(() => undefined);
       return;
     }
     if (steps.length) {
@@ -381,7 +380,7 @@
     state.stage = "done";
     state.pending = null;
     workspaceLayout.renderRecordingWorkspace();
-    if (window.flowlink?.browser?.hide) window.flowlink.browser.hide();
+    host.browser.hide().catch(() => undefined);
   }
 
   UI.recording = UI.recording || {};

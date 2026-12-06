@@ -11,6 +11,7 @@
  *  * 不负责：文件与变量的持久化（reference-files.js）、截图灯箱（app.js 过渡期）。
  *  * 主要使用方：app.js（Reference 页签注册，过渡期别名）、workspace/layout.js
  *  * （bindReferenceFiles 经命名空间调用）。
+ * @requires core.namespace, core.dom, core.state, host, panels.process.panel, panels.reference.referenceFiles, sharedUi.dialogs, workspace.layout, workspace.stepFormat
  */
 
 "use strict";

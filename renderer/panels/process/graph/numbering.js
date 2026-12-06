@@ -10,6 +10,7 @@
  * （swimlane-model.js）、dagre 布局（layout.js）。
  * 主要使用方：graph-model.js、swimlane-model.js（加载期依赖）、app.js（级别切换器
  * 与 Instruction 编号列，过渡期经过渡期别名 FlowGraph）。
+ * @requires core.namespace
  */
 
 "use strict";

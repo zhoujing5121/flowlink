@@ -11,6 +11,7 @@
  *  * 不负责：字段应用的语义（fields）、防抖台账（persist）、宿主 IPC 编排。
  *  * 主要使用方：app.js（Instruction 页签注册，过渡期别名）、
  *  * shared-ui/step-editor.js（事件转接经命名空间调用期取用）。
+ * @requires core.namespace, core.dom, core.state, host, panels.instruction.instructionFields, panels.instruction.instructionPersist, panels.process.graph, panels.process.model, recording.groupRecording, sharedUi.stepEditor, workspace.layout, workspace.stepFormat
  */
 
 "use strict";

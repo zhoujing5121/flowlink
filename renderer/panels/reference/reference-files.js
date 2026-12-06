@@ -13,6 +13,7 @@
  *  * 不负责：Reference 面板渲染与对象编辑对话框（reference-panel.js）。
  *  * 主要使用方：reference-panel.js、recording/recording-list.js（合并时校验）、
  *  * 过渡期的 app.js（pending 决议失效水合）、bridge.js（回放变量）。
+ * @requires core.namespace, core.state, host, sharedUi.notifications, workspace.layout
  */
 
 "use strict";

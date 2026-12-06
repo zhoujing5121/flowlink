@@ -177,10 +177,8 @@ test('prefixes preserve groups and remove branch targets outside the prefix', ()
 })
 
 test('Process renderer calls the exposed preload API for hydration and edits', async () => {
-	const app = await readFile(join(process.cwd(), 'renderer/app.js'), 'utf8')
 	const model = await readFile(join(process.cwd(), 'renderer/panels/process/model.js'), 'utf8')
 	const panel = await readFile(join(process.cwd(), 'renderer/panels/process/panel.js'), 'utf8')
-	assert.doesNotMatch(app, /\bF\.(?:flow|recording|browser)\./)
 	// 水合与落盘在 panels/process/model.js（4.6 迁出）：一律经 UI.host，不直接触碰 window.flowlink
 	assert.match(model, /host\.flow\.load\(item\.flowFile\)/)
 	assert.match(model, /host\.flow\.updateSteps\(/)
@@ -191,14 +189,19 @@ test('Process renderer calls the exposed preload API for hydration and edits', a
 })
 
 test('AI pane chat stays text-only: attachments are id/name chips and generation goes through pi.generateFlow', async () => {
-	const app = await readFile(join(process.cwd(), 'renderer/app.js'), 'utf8')
-	// 生成走主进程 pi.generateFlow，只传录制 id —— 渲染层不再拼装/截断步骤 JSON
-	assert.match(app, /bridge\.generateFlow\(\{\s*taskCode, recordingIds, instruction: request, conversation \}\)/)
-	assert.doesNotMatch(app, /Source executable steps/)
+	// AI 面板于 4.11 迁 renderer/ai/：生成在 ai-generation（经 host.ai.generateFlow）、
+	// 附件芯片与发送接线在 ai-pane、附件清理在 ai-advice
+	const pane = await readFile(join(process.cwd(), 'renderer/ai/ai-pane.js'), 'utf8')
+	const generation = await readFile(join(process.cwd(), 'renderer/ai/ai-generation.js'), 'utf8')
+	const advice = await readFile(join(process.cwd(), 'renderer/ai/ai-advice.js'), 'utf8')
+	// 生成走主进程 pi.generateFlow（host.ai），只传录制 id —— 渲染层不再拼装/截断步骤 JSON
+	assert.match(generation, /bridge\.generateFlow\(\{\s*taskCode, recordingIds, instruction: request, conversation \}\)/)
+	assert.doesNotMatch(generation, /Source executable steps/)
 	// 聊天条目中的附件只存 id/name 芯片；发送后清空，绝无 Flow 载荷
-	assert.match(app, /attachments: attachmentItems\.map\(\(entry\) => \(\{\s*id: entry\.recordingId \|\| entry\.id,\s*name: entry\.name,\s*\}\)\)/)
-	assert.match(app, /state\.aiAttachments = \[\]/)
-	assert.match(app, /invokeAIMerge\("input", message, \{ attachments: state\.aiAttachments \}\)/)
+	//（附件芯片在 ai-pane 定义 aiAttachmentItems；消息载荷在 ai-advice 的 askPiForAdvice）
+	assert.match(advice, /attachments: attachmentItems\.map\(\(entry\) => \(\{\s*id: entry\.recordingId \|\| entry\.id,\s*name: entry\.name,\s*\}\)\)/)
+	assert.match(advice, /state\.aiAttachments = \[\]/)
+	assert.match(pane, /aiModules\.aiAdvice\.invokeAIMerge\("input", message, \{ attachments: state\.aiAttachments \}\)/)
 })
 
 /* ------------------------------------------------------------------ */

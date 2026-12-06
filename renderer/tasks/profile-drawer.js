@@ -9,12 +9,11 @@
  * 录制启停与录制列表属于 recording/；都经命名空间在调用期解析。
  * 过渡期：AI 面板（renderAIPanel）仍在 app.js，经 legacy-global 标记引用。
  * 主要使用方：tasks/task-list.js（点击行 / 新建）、workspace、recording（关闭抽屉）。
- * @requires core.namespace, core.dom, core.state, core.format, host.hostApi, sharedUi.dialogs, workspace.layout, tasks.serviceLevels, panels.process.graph.flatten
+ * @requires core.namespace, core.dom, core.format, core.state, host, panels.process.graph, sharedUi.dialogs, tasks, tasks.serviceLevels, workspace.layout
  */
 
 "use strict";
 
-/* legacy-global: renderAIPanel */
 (function (UI) {
   const { byId, rowTemplate } = UI.require(UI.core, "dom", ["byId", "rowTemplate"]);
   const { appState, recordingSession, profileDraft } = UI.require(UI.core, "state", ["appState", "recordingSession", "profileDraft"]);
@@ -256,7 +255,7 @@
     taskModules.taskList.closePopup("service");
     closeServicePickers();
     recordingSession().aiOpen = false;
-    renderAIPanel();
+    UI.ai.aiPane.renderAIPanel();
     byId("drawer").close();
     document.body.style.overflow = "";
     window.scrollTo({ top: savedScroll, behavior: "instant" });

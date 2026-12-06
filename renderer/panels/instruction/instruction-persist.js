@@ -14,6 +14,7 @@
  *  * 主要使用方：instruction-fields.js、shared-ui/step-editor.js（bindStepEditor 转接）、
  *  * panels/process/editing.js（落盘前冲刷）、workspace/layout.js（切换时冲刷）、
  *  * 过渡期的 app.js（Instruction/Process 编辑别名）。
+ * @requires core.namespace, core.state, panels.process.graph, panels.process.model, sharedUi.notifications
  */
 
 "use strict";

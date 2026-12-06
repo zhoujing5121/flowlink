@@ -5,7 +5,7 @@
  * （tasks/profile-drawer.js 与仍在 app.js / bridge.js 的 Test 入口）。Category 筛选的选项
  * 是界面内的演示种子加已保存任务里出现过的类别。
  * 主要使用方：启动加载（过渡期由 bridge.js 触发）、tasks/profile-drawer.js（保存 / 删除后重绘）。
- * @requires core.namespace, core.dom, core.state, core.format, host.hostApi, sharedUi.notifications, sharedUi.dialogs, workspace.layout, tasks.serviceLevels, tasks.profileDrawer
+ * @requires core.namespace, core.dom, core.format, core.state, host, sharedUi.dialogs, sharedUi.notifications, tasks.profileDrawer, tasks.serviceLevels, workspace.layout
  */
 
 "use strict";

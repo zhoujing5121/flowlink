@@ -6,6 +6,7 @@
  *  * 输入与同意勾选（workspace/layout 在加载期经命名空间调用一次）。
  *  * 不负责：指标计算（由主进程/回放侧产出）。
  *  * 主要使用方：app.js（Metric 页签注册，过渡期别名）、workspace/layout.js。
+ * @requires core.namespace, core.dom, core.state
  */
 
 "use strict";

@@ -14,12 +14,12 @@
  * 迁出），经 legacy-global 标记引用。
  * 主要使用方：tasks/task-list.js 与 workspace/layout.js（列表 Run / 进入 Test 自动
  * 运行，经 panels 根在调用期取用）、过渡期的 app.js（停止与单步接管按钮）。
- * @requires core.namespace, core.dom, core.state, host.hostApi, workspace.layout, panels.process.graph, panels.process.model
+ * @requires core.namespace, core.dom, core.state, panels.process.graph, panels.process.model, workspace.layout
  */
 
 "use strict";
 
-/* legacy-global: appendAIMessage */
+
 (function (UI) {
   const { byId } = UI.require(UI.core, "dom", ["byId"]);
   const { appState, recordingSession } = UI.require(UI.core, "state", ["appState", "recordingSession"]);
@@ -30,6 +30,8 @@
     "rebuildItemTestFlow",
     "hydrateProcessFlow",
   ]);
+  // ai/ 在本模块之后加载：AI 消息与「分析上次失败」经根在调用期取用（design D5 补充）。
+  const aiRoot = UI.ai = UI.ai || {};
   // 目录级命名空间由本模块创建。
   UI.panels = UI.panels || {};
   UI.panels.test = UI.panels.test || {};
@@ -174,7 +176,7 @@
       }
       renderSummaryWorkspace()
       if (typeof appendAIMessage === 'function') {
-        appendAIMessage(item, 'assistant', `AI takeover could not start: ${message}`)
+        aiRoot.aiPane.appendAIMessage(item, 'assistant', `AI takeover could not start: ${message}`)
       } else {
         console.error('[bridge] AI 接管启动失败：', message)
       }
@@ -306,7 +308,7 @@
           // 本段全部通过；若段本身异常失败（如 startUrl 打开失败，无具体
           // 步骤槽位），提示后结束——没有可接管的失败步骤。
           if (result && result.ok === false && result.error && typeof appendAIMessage === 'function') {
-            appendAIMessage(item, 'assistant', `本段运行异常结束：${result.error}`)
+            aiRoot.aiPane.appendAIMessage(item, 'assistant', `本段运行异常结束：${result.error}`)
           }
           break
         }
@@ -319,7 +321,7 @@
           // （AI 若曾成功介入过其它步骤，修复提案/新记录链路照常触发）。
           if (typeof appendAIMessage === 'function') {
             const stepText = item.testFlowSteps?.[failIndex]?.label || `第 ${failIndex + 1} 步`
-            appendAIMessage(
+            aiRoot.aiPane.appendAIMessage(
               item,
               'assistant',
               `「${stepText}」两次 AI 单步接管均未成功（${
@@ -332,7 +334,7 @@
         }
         if (interventions >= MAX_SINGLE_INTERVENTIONS) {
           if (typeof appendAIMessage === 'function') {
-            appendAIMessage(
+            aiRoot.aiPane.appendAIMessage(
               item,
               'assistant',
               `本轮 AI 单步介入已达上限（${MAX_SINGLE_INTERVENTIONS} 次），辅助执行停止；剩余失败步骤请人工处理或稍后重试。`,
@@ -342,7 +344,7 @@
         }
         interventions += 1
         if (typeof appendAIMessage === 'function') {
-          appendAIMessage(
+          aiRoot.aiPane.appendAIMessage(
             item,
             'assistant',
             `第 ${failIndex + 1} 步失败，AI 单步接管（第 ${interventions}/${MAX_SINGLE_INTERVENTIONS} 次介入）…`,
@@ -374,7 +376,7 @@
       const gateIssues = window.parseReferenceGateError?.(message)
       if (gateIssues) window.showReferenceGateIssues?.(item, gateIssues)
       else if (typeof appendAIMessage === 'function') {
-        appendAIMessage(item, 'assistant', `AI-assisted test stopped: ${message}`)
+        aiRoot.aiPane.appendAIMessage(item, 'assistant', `AI-assisted test stopped: ${message}`)
       }
       renderSummaryWorkspace()
     }
@@ -408,7 +410,7 @@
         aiSteps.push(step?.label || step?.flattenedStepId || '')
     }
     if (typeof appendAIMessage === 'function')
-      appendAIMessage(item, 'assistant', 'Updating the flow from the AI takeover result…')
+      aiRoot.aiPane.appendAIMessage(item, 'assistant', 'Updating the flow from the AI takeover result…')
     renderSummaryWorkspace()
     try {
       const repair = await F.pi.repairFlow({
@@ -445,7 +447,7 @@
         await hydrateProcessFlow(item)
         rebuildItemTestFlow(item)
         if (typeof appendAIMessage === 'function') {
-          appendAIMessage(
+          aiRoot.aiPane.appendAIMessage(
             item,
             'assistant',
             `已直接更新至 v${updated?.version ?? ''}（历史快照已存）。` +
@@ -489,7 +491,7 @@
         )
       }
       if (typeof appendAIMessage === 'function') {
-        appendAIMessage(
+        aiRoot.aiPane.appendAIMessage(
           item,
           'assistant',
           `Created a new repaired flow: ${recording.name}. The original flow was preserved. ${repair.summary || ''}` +
@@ -503,7 +505,7 @@
       if (newItem) newItem.autoVerifyRound = round
       if (newItem && round <= 2) {
         if (typeof appendAIMessage === 'function') {
-          appendAIMessage(
+          aiRoot.aiPane.appendAIMessage(
             newItem,
             'assistant',
             `自动回跑验证（第 ${round}/2 轮）：正在对修复后的流程运行一次 Test…`,
@@ -514,7 +516,7 @@
         const finalResults = newItem.testResults || []
         const hasFail = finalResults.some((result) => result?.status === 'fail')
         if (typeof appendAIMessage === 'function') {
-          appendAIMessage(
+          aiRoot.aiPane.appendAIMessage(
             newItem,
             'assistant',
             hasFail
@@ -524,7 +526,7 @@
         }
         renderSummaryWorkspace()
       } else if (typeof appendAIMessage === 'function') {
-        appendAIMessage(
+        aiRoot.aiPane.appendAIMessage(
           item,
           'assistant',
           '自动回跑轮次已达上限（2 轮），本次修复不再自动运行 Test，请手动验证。',
@@ -533,7 +535,7 @@
     } catch (err) {
       const message = err?.message || String(err)
       if (typeof appendAIMessage === 'function')
-        appendAIMessage(item, 'assistant', 'Flow update failed — 展开查看完整错误详情。', { errorDetail: message })
+        aiRoot.aiPane.appendAIMessage(item, 'assistant', 'Flow update failed — 展开查看完整错误详情。', { errorDetail: message })
       renderSummaryWorkspace()
     } finally {
       item.repairInFlight = false
@@ -732,7 +734,7 @@
       if (!(assistedLoop && assistedLoop.item === item)) item.testRunning = false
     }
     if (event.note && typeof appendAIMessage === 'function') {
-      appendAIMessage(item, 'assistant', `AI: ${event.note}`)
+      aiRoot.aiPane.appendAIMessage(item, 'assistant', `AI: ${event.note}`)
     }
     if (item.resultTab === 'Test' || item.resultTab === 'Process') renderSummaryWorkspace()
   })
@@ -782,7 +784,7 @@
       artifactDir: String(event.artifactDir || item.lastTakeover?.artifactDir || ''),
     }
     if (typeof appendAIMessage === 'function') {
-      appendAIMessage(
+      aiRoot.aiPane.appendAIMessage(
         item,
         'assistant',
         isSingle

@@ -11,6 +11,7 @@
  * （swimlane-model.js）、dagre 布局（layout.js）；不碰 DOM。
  * 主要使用方：graph-model.js、swimlane-model.js（加载期依赖）、workspace/step-format.js、
  * tasks/profile-drawer.js、过渡期的 app.js / bridge.js（经过渡期别名 FlowGraph）。
+ * @requires core.namespace
  */
 
 "use strict";

@@ -11,7 +11,7 @@
  * （swimlane-model.js）、dagre 布局（layout.js）。
  * 主要使用方：app.js 的 Process 画布（过渡期经过渡期别名 FlowGraph）与
  * tests/renderer/panels/process/graph/、tests/engine/nested-grouping 回归测试。
- * @requires panels.process.graph.flatten, panels.process.graph.numbering
+ * @requires core.namespace, panels.process.graph, panels.process.graph.flatten, panels.process.graph.numbering
  */
 
 "use strict";

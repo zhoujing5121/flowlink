@@ -6,12 +6,11 @@
  * 循环依赖：Import → 开始录制属于 recordingControls（在本模块之后加载），经命名空间在调用期解析。
  * 过渡期：Reference / AI 面板仍在 app.js，经 legacy-global 标记引用。
  * 主要使用方：workspace/layout.js、tasks/profile-drawer.js（loadTaskDetails）。
- * @requires core.namespace, core.dom, core.state, host.hostApi, sharedUi.dialogs, workspace.layout, recording.browserToolbar, panels.process.model
+ * @requires core.namespace, core.dom, core.state, host, panels.process.model, recording, recording.browserToolbar, sharedUi.dialogs, workspace.layout
  */
 
 "use strict";
 
-/* legacy-global: appendAIMessage, currentAssistantContext, renderAIPanel */
 (function (UI) {
   const { byId, rowTemplate } = UI.require(UI.core, "dom", ["byId", "rowTemplate"]);
   const { appState, recordingSession } = UI.require(UI.core, "state", ["appState", "recordingSession"]);
@@ -293,8 +292,8 @@
     if (!ready) {
       state.aiOpen = true;
       workspaceLayout.renderRecordingWorkspace();
-      appendAIMessage(
-        currentAssistantContext(),
+      UI.ai.aiPane.appendAIMessage(
+        UI.ai.aiPane.currentAssistantContext(),
         "assistant",
         hasUnanalyzed
           ? "Refine needs analyzed recordings only. The current selection includes recordings that have not finished analysis; uncheck them and try again."
@@ -309,7 +308,7 @@
     state.aiRefineSources = chosen;
     state.aiOpen = true;
     workspaceLayout.renderRecordingWorkspace();
-    renderAIPanel();
+    UI.ai.aiPane.renderAIPanel();
     byId("assistantInput")?.focus();
   }
 

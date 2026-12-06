@@ -14,12 +14,11 @@
  * workspace/layout.js（结果页水合）、过渡期的 app.js（Instruction 与 AI 面板）。
  * 过渡期：ensureAssistantData 仍在 app.js（AI 面板域），经 legacy-global 引用；
  * rebuildItemTestFlow 的归宿随 panels/test（4.9）再评估。
- * @requires core.namespace, core.state, host.hostApi, workspace.stepFormat, panels.process.graph
+ * @requires core.namespace, core.state, host, panels.process.graph, workspace.stepFormat
  */
 
 "use strict";
 
-/* legacy-global: ensureAssistantData */
 (function (UI) {
   const { appState } = UI.require(UI.core, "state", ["appState"]);
   const host = UI.require(UI, "host");
@@ -116,7 +115,7 @@
     }
     // 无 processFlow 的录制项（重启后恢复、旧数据）：按标签页/URL 对真实步骤分组，
     // 组名来自实际页面（buildGroupsFromSteps），不再套用演示种子文本。
-    ensureAssistantData(item);
+    UI.ai.aiPane.ensureAssistantData(item);
     if (!item.processGroups) {
       item.processGroups = buildGroupsFromSteps(item.testFlowSteps || []);
     }

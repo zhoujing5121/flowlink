@@ -8,7 +8,7 @@
  * 在进入/离开 Test 页签时复位执行标记（页签注册表的 reset）。
  * 不负责：运行编排（run-controller.js）、AI 面板的进度消费（过渡期 app.js）。
  * 主要使用方：app.js（页签注册与 AI 面板，过渡期别名）。
- * @requires core.namespace, core.dom, workspace.stepFormat, panels.process.model
+ * @requires core.namespace, core.dom, panels.process.model, workspace.stepFormat
  */
 
 "use strict";

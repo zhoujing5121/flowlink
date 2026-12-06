@@ -15,12 +15,11 @@
  * 主要使用方：app.js（Process 页签注册、Reference 跳转别名）、
  * workspace/layout.js（renderSummaryWorkspace 渲染后经命名空间调用 bindProcessMap）。
  * 过渡期：renderAIPanel 仍在 app.js（随 4.11 迁 ai/），经 legacy-global 引用。
- * @requires core.namespace, core.dom, core.state, sharedUi.stepEditor, workspace.stepFormat, workspace.layout, recording.groupRecording, panels.process.graph, panels.process.model, panels.process.editing, panels.process.canvas.canvasApi, panels.process.canvas.scene
+ * @requires core.namespace, core.dom, core.state, panels.process.canvas.canvasApi, panels.process.canvas.scene, panels.process.editing, panels.process.graph, panels.process.model, recording.groupRecording, sharedUi.notifications, sharedUi.stepEditor, workspace.layout
  */
 
 "use strict";
 
-/* legacy-global: renderAIPanel */
 (function (UI) {
   const { byId, rowTemplate } = UI.require(UI.core, "dom", ["byId", "rowTemplate"]);
   const { recordingSession, currentAssistantItem, appState } = UI.require(UI.core, "state", [
@@ -575,7 +574,7 @@
           actions.hidden = actions.dataset.groupActions !== item.selectedGroup;
         });
         placeGroupActions();
-        renderAIPanel();
+        UI.ai.aiPane.renderAIPanel();
       } else if (
         !e.target.closest(
           ".canvas-view-controls,.canvas-group-actions,.process-toolbar,.process-hierarchy,.process-breadcrumb",
@@ -591,7 +590,7 @@
         canvas
           .querySelectorAll("[data-group-actions]")
           .forEach((actions) => (actions.hidden = true));
-        renderAIPanel();
+        UI.ai.aiPane.renderAIPanel();
       }
       const record = e.target.closest("[data-group-record]"),
         remove = e.target.closest("[data-group-delete]"),
@@ -705,7 +704,7 @@
         canvas
           .querySelectorAll("[data-group-actions]")
           .forEach((actions) => (actions.hidden = true));
-        renderAIPanel();
+        UI.ai.aiPane.renderAIPanel();
       }
     };
     const stepMenu = canvas.querySelector("#canvasStepMenu");

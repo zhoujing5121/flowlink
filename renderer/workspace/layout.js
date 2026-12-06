@@ -12,12 +12,11 @@
  * 过渡期：Instruction / Reference / Metric / Test / Record 页签面板与 AI 面板仍在 app.js，
  * 经 legacy-global 标记引用。
  * 主要使用方：tasks/、recording/、panels/*、ai/。
- * @requires core.namespace, core.events, core.dom, core.state, sharedUi.stepEditor, workspace.tabs, panels.process.model, panels.process.panel, panels.instruction.instructionPersist, panels.reference.referencePanel, panels.metric.metricPanel, panels.record.recordPanel
+ * @requires core.namespace, core.dom, core.events, core.state, panels.instruction.instructionPersist, panels.metric.metricPanel, panels.process, panels.process.model, panels.process.panel, panels.record.recordPanel, panels.reference.referencePanel, sharedUi.stepEditor, workspace.tabs
  */
 
 "use strict";
 
-/* legacy-global: renderAIPanel */
 (function (UI) {
   const { byId } = UI.require(UI.core, "dom", ["byId"]);
   const { appState, recordingSession, currentAssistantItem } = UI.require(UI.core, "state", ["appState", "recordingSession", "currentAssistantItem"]);
@@ -53,7 +52,7 @@
     byId("profileSaveStatus").hidden = design;
     byId("next").disabled = design;
     if (design) renderRecordingWorkspace();
-    else renderAIPanel();
+    else UI.ai.aiPane.renderAIPanel();
   }
 
   function ensureRecordingLayout() {
@@ -125,7 +124,7 @@
     syncFloatingAIDock(state.browserElement);
     recordingModules.recordingList.bindRecordingList();
     bindWorkspaceResize();
-    renderAIPanel();
+    UI.ai.aiPane.renderAIPanel();
     events.emit("workspace:rendered");
   }
 
@@ -198,7 +197,7 @@
     syncFloatingAIDock(active === "Test" ? testShell : results);
     recordingModules.recordingList.bindRecordingList();
     bindWorkspaceResize();
-    renderAIPanel();
+    UI.ai.aiPane.renderAIPanel();
     bindStepEditor();
     processNamespace.panel.bindProcessMap();
     if (
@@ -286,7 +285,7 @@
       toggle.onclick = () => {
         const state = recordingSession();
         state.aiOpen = !state.aiOpen;
-        renderAIPanel();
+        UI.ai.aiPane.renderAIPanel();
         if (state.aiOpen) byId("assistantInput").focus();
       };
   }

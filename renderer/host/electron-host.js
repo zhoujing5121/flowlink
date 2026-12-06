@@ -7,7 +7,7 @@
  * 工作区重绘（workspace:rendered 事件）后重新测量并上报。不包含任何界面逻辑：
  * 何时挂载 / 隐藏浏览器界面由 recording/、workspace/ 等业务域决定并调用本模块的操作。
  * 主要使用方：加载即生效；业务模块经 UI.host.browser.* 调用矩形相关操作。
- * @requires core.namespace, core.dom, core.state, core.events, host.hostApi, host.ipc
+ * @requires core.namespace, core.dom, core.events, core.state, host, host.ipc
  */
 
 "use strict";

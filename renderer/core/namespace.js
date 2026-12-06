@@ -28,6 +28,7 @@
  *
  * 主要使用方：renderer/ 下全部模块。本文件没有依赖，但必须是 vendor 脚本之后
  * 第一个加载的渲染层模块。
+ * @requires core.namespace
  */
 
 "use strict";

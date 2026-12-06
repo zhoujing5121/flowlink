@@ -6,7 +6,7 @@
  * 且无法做内联校验）。confirmWorkspaceAction 是唯一带宿主交互的对话框：原生浏览器
  * 视图会盖住它，显示前后要隐藏 / 恢复该视图（经 UI.host.browser）。
  * 主要使用方：panels/process、panels/instruction、panels/reference、tasks/、recording/。
- * @requires core.namespace, core.dom, core.state, host.hostApi
+ * @requires core.namespace, core.dom, core.state, host
  */
 
 "use strict";

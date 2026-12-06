@@ -7,6 +7,7 @@
  *  * workspace/layout 在加载期经命名空间调用一次）。
  *  * 不负责：回放会话的挂载细节（session-player.js）、诊断（player-diagnostics.js）。
  *  * 主要使用方：app.js（Record 页签注册，过渡期别名）、workspace/layout.js。
+ * @requires core.namespace, core.dom, panels.record.sessionPlayer
  */
 
 "use strict";

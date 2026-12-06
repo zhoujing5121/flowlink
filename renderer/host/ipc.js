@@ -6,7 +6,7 @@
  * （processLandscape → landscape、pi → ai、导航归入 browser）由 host/electron-host.js
  * 在登记实现时完成。渲染层不得经此获得 Node / Electron 对象：preload 只暴露窄接口。
  * 主要使用方：host/electron-host.js。
- * @requires core.namespace, host.hostApi
+ * @requires core.namespace, host
  */
 
 "use strict";

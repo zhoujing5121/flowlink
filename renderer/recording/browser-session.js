@@ -9,7 +9,7 @@
  * 历史回放实现，Electron 下没有调用方。
  * 循环依赖：工具栏与录制控制在 browserSession 之后加载，经 UI.recording 命名空间在调用期解析。
  * 主要使用方：recording/*、tasks/profile-drawer.js（打开任务时复位浏览器）。
- * @requires core.namespace, core.dom, core.state, host.hostApi, workspace.layout
+ * @requires core.namespace, core.dom, core.state, host, workspace.layout
  */
 
 "use strict";

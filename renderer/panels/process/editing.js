@@ -13,12 +13,11 @@
  * （Instruction 的系统标签 chip，经命名空间在调用期取用）。
  * 过渡期：flushInstructionEdits 仍在 app.js（随 4.7 迁 panels/instruction），
  * 经 legacy-global 引用。
- * @requires core.namespace, sharedUi.dialogs, sharedUi.notifications, workspace.stepFormat, workspace.layout, panels.process.model
+ * @requires core.namespace, panels.process.model, sharedUi.dialogs, sharedUi.notifications, workspace.layout, workspace.stepFormat
  */
 
 "use strict";
 
-/* legacy-global: flushInstructionEdits */
 (function (UI) {
   const { showProcessGroupDialog, confirmWorkspaceAction, showWorkspaceNotice } = UI.require(
     UI.sharedUi,
@@ -121,7 +120,7 @@
     if (trimmed) group.targetSystem = trimmed;
     else delete group.targetSystem;
     try {
-      await flushInstructionEdits(item);
+      await UI.panels.instruction.instructionPersist.flushInstructionEdits(item);
       await persistProcessFlow(item);
       chip.dataset.systemValue = trimmed;
       showFlowlinkNotice(trimmed ? `目标系统标签已保存：${trimmed}` : "目标系统标签已清除");

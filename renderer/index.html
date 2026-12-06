@@ -2196,8 +2196,8 @@
         <div class="test-group-rows"></div>
       </div>
     </template>
-    <!-- dagre 只能经 vendor 构建进入渲染层；panels/process/graph/layout.js 与 app.js 的
-         X6 引擎在运行期读取 window.__flowlinkDagre / window.__flowlinkX6，必须先于它们加载 -->
+    <!-- dagre / X6 只能经 vendor 构建进入渲染层；panels/process/graph/layout.js、
+         panels/process/canvas/engines/x6.js 与面板在运行期读取对应全局 -->
     <script src="../dist/renderer-vendor.js"></script>
     <!-- 渲染层模块（window.FlowLinkUI）：本列表是加载顺序的唯一声明，每个模块在加载期校验依赖 -->
     <script src="core/namespace.js"></script>
@@ -2235,13 +2235,13 @@
     <script src="recording/group-recording.js"></script>
     <!-- panels/process/canvas：适配层（design D8）——node-views 是纯 DOM builder，
          engines/x6 是 renderer/ 下唯一接触 window.__flowlinkX6 的文件；scene 依赖
-         graph 与 workspace/step-format；面板（app.js）只经 canvas-api 的 createCanvas -->
+         graph 与 workspace/step-format；面板只经 canvas-api 的 createCanvas -->
     <script src="panels/process/canvas/node-views.js"></script>
     <script src="panels/process/canvas/engines/x6.js"></script>
     <script src="panels/process/canvas/scene.js"></script>
     <script src="panels/process/canvas/canvas-api.js"></script>
     <!-- panels/process 面板与编辑动作：依赖 canvas、recording、workspace/layout，
-         排在其后；app.js 的 Process 页签注册经过渡期别名取 panel.fillProcessPanel -->
+         排在其后；页签注册在入口（boot.js）完成 -->
     <script src="panels/process/editing.js"></script>
     <script src="panels/process/panel.js"></script>
     <!-- panels/instruction：persist → fields → panel 依赖递增；step-editor（shared-ui，
@@ -2263,7 +2263,15 @@
     <script src="panels/record/player-diagnostics.js"></script>
     <script src="panels/record/session-player.js"></script>
     <script src="panels/record/record-panel.js"></script>
-    <script src="app.js"></script>
-    <script src="bridge.js"></script>
+    <!-- renderer/ai：ai-pane 先创建目录命名空间并承载聊天区；兄弟模块（提及/生成/
+         建议/快捷动作/pending）加载期 require ai-pane，对它们的调用经根在调用期解析 -->
+    <script src="ai/ai-pane.js"></script>
+    <script src="ai/ai-mentions.js"></script>
+    <script src="ai/ai-generation.js"></script>
+    <script src="ai/ai-advice.js"></script>
+    <script src="ai/ai-quick-actions.js"></script>
+    <script src="ai/pending-update.js"></script>
+    <!-- 入口：页签注册 + 启动4.12 入口收口 -->
+    <script src="boot.js"></script>
   </body>
 </html>

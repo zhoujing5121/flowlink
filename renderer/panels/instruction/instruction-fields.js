@@ -10,6 +10,7 @@
  *  * 上下移、删除，均走校验落盘，失败回滚）。
  *  * 不负责：面板与抽屉渲染（panel）、防抖台账（persist）。
  *  * 主要使用方：instruction-panel.js、shared-ui/step-editor.js（经命名空间调用期取用）。
+ * @requires core.namespace, core.dom, core.state, panels.instruction.instructionPersist, panels.process.graph, panels.process.model, sharedUi.notifications, workspace.layout, workspace.stepFormat
  */
 
 "use strict";

@@ -12,6 +12,7 @@
  * 不负责：图模型推导（graph-model.js）、泳道网格坐标（swimlane-model.js 自算，
  * 不经本文件）；不碰 DOM。
  * 主要使用方：app.js 的 Process 画布（过渡期经过渡期别名 FlowGraph）。
+ * @requires core.namespace
  */
 
 "use strict";

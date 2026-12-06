@@ -10,6 +10,7 @@
  *  * 循环依赖：本模块先于 session-player 加载（copyTextFallback / showRrwebDiagnostics
  *  * 被其加载期 require），会话读数经 UI.panels.record 根在调用期取（design D5 补充）。
  *  * 主要使用方：session-player.js（诊断按钮）、record-panel.js（经 session-player 转接）。
+ * @requires core.namespace, sharedUi.notifications
  */
 
 "use strict";

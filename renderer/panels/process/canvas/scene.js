@@ -12,7 +12,7 @@
  * 不负责：视图状态解析与工具栏（app.js，随 4.6 迁 panels/process）、X6 转换、
  * 事件语义。
  * 主要使用方：app.js 的 fillProcessPanel（随 4.6 迁 panels/process）。
- * @requires core.namespace, panels.process.graph, workspace.stepFormat, panels.process.canvas.nodeViews
+ * @requires core.namespace, panels.process.canvas.nodeViews, panels.process.graph, workspace.stepFormat
  */
 
 "use strict";
