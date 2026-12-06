@@ -16,8 +16,13 @@
   const { recordingSession } = UI.require(UI.core, "state", ["recordingSession"]);
   const host = UI.require(UI, "host");
 
-  // 分组命名 / 通用提示统一走模板化 <dialog>：原生 prompt/alert 与新 UI 不一致，
-  // 且无法做内联校验。showModal 自带焦点圈定；Enter 提交、Esc 走 cancel。
+  /**
+   * 分组命名 / 通用输入对话框（模板化 <dialog>）：原生 prompt 与新 UI 不一致，
+   * 且无法做内联校验。showModal 自带焦点圈定；Enter 提交、Esc 走 cancel；
+   * 空名提交显示内联错误并保持打开。
+   * @param {{title?: string, name?: string}} [options] 标题与预填名称
+   * @returns {Promise<string|null>} 提交的组名；取消（Esc/Cancel）为 null
+   */
   function showProcessGroupDialog({ title = "Group name", name = "" } = {}) {
     return new Promise((resolve) => {
       const dialog = rowTemplate("processGroupDialogTemplate").cloneNode(true);
@@ -26,6 +31,11 @@
       const input = form.elements.groupName;
       input.value = name;
       const error = dialog.querySelector(".process-step-error");
+      /**
+       * 统一出口：关闭并移除对话框后把结果交给等待中的 Promise。
+       * @param {string|null} value 提交的组名；取消为 null
+       * @returns {void}
+       */
       const finish = (value) => {
         dialog.close();
         dialog.remove();
@@ -54,11 +64,17 @@
     });
   }
 
+  /**
+   * 工作区提示框（模板化 <dialog>）：只有 OK 与 Esc 两个出口，语义相同。
+   * @param {string} message 提示文案
+   * @returns {Promise<void>} 对话框关闭后 resolve
+   */
   function showWorkspaceNotice(message) {
     return new Promise((resolve) => {
       const dialog = rowTemplate("noticeDialogTemplate").cloneNode(true);
       dialog.querySelector("[data-notice-message]").textContent = message;
       const ok = dialog.querySelector("[data-notice-ok]");
+      /** 关闭并移除对话框，resolve 无值。 @returns {void} */
       const finish = () => {
         dialog.close();
         dialog.remove();
@@ -75,13 +91,23 @@
     });
   }
 
-  // 危险操作确认（替代 window.confirm）：模板化 <dialog>，Esc/cancel 均视为拒绝。
+  /**
+   * 危险操作确认（替代 window.confirm）：模板化 <dialog>，Esc/cancel 均视为拒绝。
+   * @param {string} message 确认文案
+   * @param {{confirmLabel?: string}} [options] 确认按钮文字
+   * @returns {Promise<boolean>} 用户选择确认按钮为 true，其余为 false
+   */
   function showConfirmDialog(message, { confirmLabel = "OK" } = {}) {
     return new Promise((resolve) => {
       const dialog = rowTemplate("confirmDialogTemplate").cloneNode(true);
       dialog.querySelector("[data-confirm-message]").textContent = message;
       const confirm = dialog.querySelector("[data-confirm-ok]");
       confirm.textContent = confirmLabel;
+      /**
+       * 统一出口：关闭并移除对话框后把结果交给等待中的 Promise。
+       * @param {boolean} value 用户是否确认
+       * @returns {void}
+       */
       const finish = (value) => {
         dialog.close();
         dialog.remove();
@@ -116,14 +142,25 @@
     }
   }
 
-  // 确认框本体：打开 #actionConfirmDialog、定位到当前工作区（抽屉、Profile 或 Design 面板）
-  // 并等待用户选择；焦点在关闭后还给触发确认的控件。
+  /**
+   * 确认框本体：打开 #actionConfirmDialog、定位到当前工作区（抽屉、Profile 或
+   * Design 面板）并等待用户选择；焦点在关闭后还给触发确认的控件。
+   * 不做宿主原生视图的隐藏/恢复——那是 confirmWorkspaceAction 包装的职责；
+   * 直接调用本函数的场景没有原生视图遮挡问题。
+   * @param {string} message 确认文案
+   * @returns {Promise<boolean>} Yes 为 true；Cancel、Esc 或对话框已打开为 false
+   */
   function showWorkspaceConfirmation(message) {
     const dialog = byId("actionConfirmDialog"),
       trigger = document.activeElement;
     if (dialog.open) return Promise.resolve(false);
     byId("actionConfirmMessage").textContent = message;
     return new Promise((resolve) => {
+      /**
+       * 统一出口：关闭对话框、把焦点还给触发控件后把结果交给等待中的 Promise。
+       * @param {boolean} value 用户是否确认
+       * @returns {void}
+       */
       const finish = (value) => {
         dialog.close();
         dialog.oncancel = null;

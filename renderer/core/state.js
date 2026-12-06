@@ -58,6 +58,12 @@
     "Click Stop to finish. A numbered recording is added to the list.",
   ];
 
+  /**
+   * 创建浏览器标签页对象：id 全局递增，历史栈以初始地址建立；
+   * draftURL 保存地址栏中尚未回车的草稿，切页时保留输入。
+   * @param {string} [url=""] 初始地址
+   * @returns {{id: string, url: string, draftURL: string, history: string[], historyIndex: number}} 页面对象
+   */
   function createBrowserPage(url = "") {
     return {
       id: "page-" + ++browserPageSequence,
@@ -68,6 +74,13 @@
     };
   }
 
+  /**
+   * 取指定任务的录制工作区状态，首次访问时创建完整初值（含一个首页标签页与引导态）。
+   * 会话级 url/history/draftURL 字段只是旧调用方的兼容镜像，真实状态以
+   * activeBrowserPage 所指的页面对象为准。
+   * @param {string} [key=appState.activeFlowKey] 任务编码
+   * @returns {object} 该任务的录制会话状态（原地修改，永不重新赋值）
+   */
   function recordingSession(key = appState.activeFlowKey) {
     // 按需为每个 Flow 创建完整的工作区状态。下面会话级的页面导航字段只是兼容镜像，
     // 实际 URL 和历史记录以当前活动浏览器标签页为准。
@@ -99,6 +112,12 @@
     return appState.recordingSessions.get(key);
   }
 
+  /**
+   * 当前活动浏览器标签页；activeBrowserTab 悬空（标签页刚关闭未回填）时回退首页，
+   * 保证调用方永远拿到一个页面对象。
+   * @param {object} [state=recordingSession()] 录制会话状态
+   * @returns {object} 活动页面对象
+   */
   function activeBrowserPage(state = recordingSession()) {
     return (
       state.browserTabs.find((page) => page.id === state.activeBrowserTab) ||
@@ -106,6 +125,12 @@
     );
   }
 
+  /**
+   * 标签页切换后同步会话级兼容镜像字段（url/history/historyIndex/draftURL），
+   * 让仍读会话级字段的旧调用方看到活动页状态；返回活动页对象。
+   * @param {object} [state=recordingSession()] 录制会话状态
+   * @returns {object} 被同步的活动页面对象
+   */
   function syncBrowserSession(state = recordingSession()) {
     // 标签页切换后同步旧版会话级调用方；每个页面自己的 URL 和历史记录仍以页面对象为准。
     const page = activeBrowserPage(state);
@@ -116,8 +141,12 @@
     return page;
   }
 
-  // 草稿按 Flow 编号（或 "new"）分别保存，因此关闭并重新打开抽屉时仍可保留未保存的编辑，
-  // 同时不直接改动列表中已持久化的对象。
+  /**
+   * Profile 抽屉的未保存草稿：按 Flow 编号（或 "new"）分别保存，因此关闭并重新
+   * 打开抽屉时仍可保留未保存的编辑，同时不直接改动列表中已持久化的对象。
+   * 仅在首次访问时从当前任务复制初值，之后的表单修改都留在独立草稿中。
+   * @returns {object} 草稿对象（原地修改）
+   */
   function profileDraft() {
     const key = appState.currentFlow?.code || "new";
     // 仅在首次访问时从当前任务复制初值；之后的表单修改都留在独立草稿中。
@@ -133,7 +162,11 @@
     return appState.profileDrafts.get(key);
   }
 
-  // 当前聚焦的录制项；焦点没有指向任何录制项时为 undefined（调用方自行回到浏览器视图或引导态）。
+  /**
+   * 当前聚焦的录制项；焦点没有指向任何录制项时返回 undefined
+   * （调用方自行回到浏览器视图或引导态）。
+   * @returns {object|undefined} 聚焦的录制项
+   */
   function currentAssistantItem() {
     const s = recordingSession();
     return s.items.find((item) => item.id === s.focused);

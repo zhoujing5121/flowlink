@@ -10,7 +10,13 @@
 "use strict";
 
 (function (UI) {
-  // 应用级轻提示：普通信息 6 秒后自动消失，警告需手动关闭。
+  /**
+   * 应用级轻提示：普通信息（info）6 秒后自动消失，警告（warn）需手动关闭；
+   * 宿主容器缺失时在 body 下补建。返回节点便于调用方提前移除。
+   * @param {string|number} message 提示文本（非字符串按 String() 展示）
+   * @param {string} [kind="info"] "info" 或 "warn"
+   * @returns {HTMLElement} 提示条节点
+   */
   function showFlowlinkNotice(message, kind = "info") {
     let host = document.getElementById("flowlinkNotices");
     if (!host) {

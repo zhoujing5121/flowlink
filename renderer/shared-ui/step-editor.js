@@ -3,12 +3,8 @@
  *
  * 职责边界：被 Process 与 Instruction 两个面板共用的编辑界面，因此放在 shared-ui；
  * 只负责表单与事件到编辑管线的转接，编辑管线本身（字段应用、落盘、回滚）在
- * panels/instruction 与 panels/process。过渡期内多数管线函数仍在 app.js，经
- * legacy-global 标记已清零：panels/instruction 的字段管线与持久化（4.7 迁出）、
- * panels/process 的 persistProcessFlow / beginGroupSystemEdit、workspace/stepFormat 的
- * findGroupDeep / nextFlowVariableName / executableFlowSteps、recording 的
- * beginGroupRecording 经命名空间在调用期取用（本模块先于 workspace、recording 与
- * panels 加载，见 design D5 补充的循环依赖约定）。
+ * panels/instruction 与 panels/process。管线函数经命名空间在调用期取用
+ * （本模块先于 workspace、recording 与 panels 加载，见 design D5 补充的循环依赖约定）。
  * 主要使用方：panels/process（组内加步骤、画布编辑事件）、panels/instruction（插入步骤）。
  * @requires core.namespace, core.dom, core.state
  */
@@ -25,9 +21,14 @@
   const recordingModules = UI.recording = UI.recording || {};
   const panels = UI.panels = UI.panels || {};
 
+  /**
+   * Instruction 面板的唯一编辑事件绑定：输入 → 更新 processFlow.steps 内的步骤对象
+   * → 防抖 500ms 经 persistProcessFlow(flow:updateSteps) 落盘；失败回滚并内联报错。
+   * 面板级委托（oninput/onchange/click）挂在 #summaryResultPanel 上，重复赋值会
+   * 互相覆盖而非叠加；click 委托用 dataset 标记防重复注册。
+   * @returns {void}
+   */
   function bindStepEditor() {
-    // Instruction 的唯一编辑管道：输入 → 更新 processFlow.steps 内的步骤对象
-    // → 防抖 500ms 经 persistProcessFlow(flow:updateSteps) 落盘；失败回滚并内联报错。
     const panel = byId("summaryResultPanel");
     if (!panel) return;
     panel.oninput = (e) => {
@@ -142,6 +143,16 @@
     }
   }
 
+  /**
+   * 手动步骤对话框（组内加步骤 / 插入步骤）：表单按步骤类型显隐字段；元素类步骤
+   * 只能引用同 Flow 已录制的 ElementRef，script 类型刻意不提供（回放安全边界，
+   * 见架构文档编辑器范围）。校验失败内联报错并保留输入；落盘失败回滚步骤与
+   * 本次新增变量，磁盘 Flow 不变。
+   * @param {object} item 聚焦的录制项（其 processFlow 为编辑目标）
+   * @param {string} groupId 目标组 id（可在嵌套组内）
+   * @param {number} [insertAtIndex] 插入位置；缺省追加到组尾
+   * @returns {void}
+   */
   function showManualStepEditor(item, groupId, insertAtIndex) {
     const group = workspaceModules.stepFormat.findGroupDeep(item.processFlow?.steps || [], groupId);
     if (!group) return;
@@ -197,6 +208,11 @@
     dialog.showModal();
 
     const errorLabel = dialog.querySelector(".process-step-error");
+    /**
+     * 对话框内联报错；不清除旧文案——对话框随成功关闭移除，失败时用户改后重试。
+     * @param {string} message 错误文案
+     * @returns {void}
+     */
     const showError = (message) => {
       errorLabel.hidden = false;
       errorLabel.textContent = message;
@@ -228,6 +244,12 @@
       assert: ["targetRef", "assertionKind", "expected"],
       condition: ["targetRef", "assertionKind", "expected", "trueStepId", "falseStepId"],
     };
+    /**
+     * 按 kind 与 wait/assert 子条件显隐表单字段：只显示当前 kind 真正用到的字段，
+     * 全部铺开会让 17 种步骤共享一张巨型表单；kind、waitCondition、
+     * assertionKind 的变化都走这里。
+     * @returns {void}
+     */
     const updateFields = () => {
       const kind = form.elements.kind.value;
       const visible = new Set(["kind", "label", "execution", ...(fieldsByKind[kind] || [])]);
@@ -251,6 +273,10 @@
     form.elements.waitCondition.onchange = updateFields;
     form.elements.assertionKind.onchange = updateFields;
     updateFields();
+    /**
+     * 关闭并移除对话框：取消路径（Esc/Cancel）与提交成功共用，不区分结果。
+     * @returns {void}
+     */
     const close = () => {
       dialog.close();
       dialog.remove();
