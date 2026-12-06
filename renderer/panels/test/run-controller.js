@@ -8,12 +8,10 @@
  * 录制项（stepId 精确对齐、assisted 循环中段不收尾、Skipped 仅来自引擎 skip 事件）。
  * 修复回跑按录制来源分线：REFINED 直接 version+1 落盘（历史快照兜底），原始
  * Record 另存 REPAIRED- 全新录制。
- * 不负责：Test 页签的进度渲染（test-panel.js）、ai:pending 通知（仍在 bridge.js，
- * 随 4.11 迁 ai/）、启动加载（bridge.js，随 4.12 迁 boot.js）。
- * 过渡期：appendAIMessage 与 analyzeLastFailure 仍在 app.js（AI 面板域，随 4.11
- * 迁出），经 legacy-global 标记引用。
+ * 不负责：Test 页签的进度渲染（test-panel.js）、ai:pending 通知（boot.js）、
+ * 启动加载（boot.js）。
  * 主要使用方：tasks/task-list.js 与 workspace/layout.js（列表 Run / 进入 Test 自动
- * 运行，经 panels 根在调用期取用）、过渡期的 app.js（停止与单步接管按钮）。
+ * 运行，经 panels 根在调用期取用）、ai/ai-pane.js（停止与单步接管按钮）。
  * @requires core.namespace, core.dom, core.state, panels.process.graph, panels.process.model, workspace.layout
  */
 
@@ -38,10 +36,19 @@
 
   // 展平收敛：与 workspace/step-format.js 的 executableFlowSteps 是同一实现（graph/flatten.js 的唯一实现，
   // 含 flattenedStepId 标注）。
+  /**
+   * 本模块内的展平入口（历史名沿用 bridge.js 的 flatFlowSteps）。
+   * @param {Array<object>} steps Flow 步骤树
+   * @returns {Array<object>} 展平后的可执行步骤
+   */
   function flatFlowSteps(steps) {
     return flattenFlowSteps(steps).steps
   }
 
+  /**
+   * 当前聚焦的录制项（Test 运行的默认目标）。
+   * @returns {object|null} 聚焦项；无聚焦为 null
+   */
   function findTestItem() {
     const state = recordingSession()
     return state.items.find((item) => item.id === state.focused) || null
@@ -56,6 +63,11 @@
    * playbackScopedItem() 校验归属。
    */
   let activePlaybackScope = null
+  /**
+   * 回放事件的目标录制项：先校验 activeFlowKey 未变，再要求聚焦项就是发起项；
+   * 任一不满足返回 null（事件丢弃 + clearStaleRunFlag 清残留标记）。
+   * @returns {object|null} 归属匹配的录制项
+   */
   const playbackScopedItem = () => {
     if (!activePlaybackScope || appState.activeFlowKey !== activePlaybackScope.code) return null
     const item = findTestItem()
@@ -67,6 +79,11 @@
    * 中间段不清运行标记、不写终态、不触发 AI 诊断/修复，收尾由循环统一做。
    */
   let assistedLoop = null
+  /**
+   * 清掉发起录制的残留运行标记（事件迟到、会话已切换时用），
+   * 避免重新打开原 taskflow 时录制项永远显示"运行中"。
+   * @returns {void}
+   */
   const clearStaleRunFlag = () => {
     // 迟到事件落到别的会话时，把发起录制的运行标记就地清掉，
     // 避免重新打开原 taskflow 时录制项永远显示"运行中"。
@@ -78,6 +95,13 @@
     activePlaybackScope = null
   }
 
+  /**
+   * 运行一次 Test 回放（主入口）：展平 Flow 建结果槽、置运行标记与归属域、
+   * 取 Reference 变量后调 playback:run。启动失败（含 Reference 闸门拒绝）
+   * 把失败落到 running 槽或转交闸门清单。
+   * @param {object} item 录制项（需 recordingId；跨 taskflow 的请求被忽略）
+   * @returns {Promise<void>} IPC 返回即返回；进度经 playback:* 事件推进
+   */
   async function runFlowlinkTest(item) {
     // 调用回放前先显示运行状态；异步进度事件会推进步骤标记，
     // 错误则关联到当前执行的步骤。
@@ -122,6 +146,12 @@
     }
   }
 
+  /**
+   * 停止当前 Test：assisted 循环中只置停止信号并中止当前段（收尾由循环统一
+   * 处理）；普通运行直接清标记，running 槽记为用户停止。
+   * @param {object} item 运行中的录制项
+   * @returns {Promise<void>}
+   */
   async function stopFlowlinkTest(item) {
     if (!item?.testRunning) return
     // assisted 循环中：置停止信号并中止当前段/接管；收尾由循环统一处理
@@ -142,7 +172,10 @@
   }
 
   /** AI 全量接管（次要入口）：Test 失败后从第一个失败步骤起，把剩余步骤全部交给
-   * browser-use agent。默认入口是 runAiAssistedTest（单步接管 + 程序恢复循环）。 */
+   * browser-use agent。默认入口是 runAiAssistedTest（单步接管 + 程序恢复循环）。
+   * @param {object} item 失败的录制项
+   * @returns {Promise<void>}
+   */
   async function aiContinueFlowlinkTest(item) {
     if (!item?.recordingId || item.testRunning) return
     const state = recordingSession()
@@ -188,7 +221,11 @@
    * 界限：单轮 Test 最多 6 次单步介入；同一单步两败即停（第三轮决策：不再
    * 回退全量接管——「接管全部剩余」入口已删除，remaining 仅存底层能力）。
    * 中间段的 playback:done 不写失败 lastRun（主进程按 resume 段抑制），
-   * lastRun 与自动 repair 在循环全部结束后统一落一次。 */
+   * 中间段的 playback:done 不写失败 lastRun（主进程按 resume 段抑制），
+   * lastRun 与自动 repair 在循环全部结束后统一落一次。
+   * @param {object} item 录制项
+   * @returns {Promise<void>}
+   */
   async function runAiAssistedTest(item) {
     if (!item?.recordingId || item.testRunning) return
     const state = recordingSession()
@@ -202,7 +239,11 @@
     item.assistedLoopActive = true
     state.playbackInFlight = true
     /** 终态收尾：running 残留步按语义归位（用户停止/异常 → fail；否则回
-     *  pending，未执行步骤保持 Pending），清运行标记与归属域。 */
+     *  pending，未执行步骤保持 Pending），清运行标记与归属域。
+     *  @param {string|undefined} errorMessage 异常消息；undefined 表示自然结束
+     *    （running 残留回 pending）
+     *  @returns {void}
+     */
     const finalize = (errorMessage) => {
       const interrupted = !!(assistedLoop && assistedLoop.stopRequested) || !!errorMessage
       const results = item.testResults || []
@@ -234,7 +275,11 @@
       const variables = await window.referenceVariablesForReplay(item)
       const MAX_SINGLE_INTERVENTIONS = 6
 
-      /** 从一段运行结果里找第一个 fail 步骤的扁平下标（-1 = 无失败）。 */
+      /**
+       * 从一段运行结果里找第一个 fail 步骤的扁平下标（-1 = 无失败）。
+       * @param {{steps?: Array<object>, ok?: boolean, error?: string}} result 一段回放结果
+       * @returns {number} 第一个失败步骤的扁平下标
+       */
       const firstFailIndex = (result) => {
         for (const step of result?.steps || []) {
           if (step.status !== 'fail') continue
@@ -249,7 +294,10 @@
       }
       /** 一段运行的结果并入 testResults：pass/fail 始终写；skip 只写 pending/
        *  running 槽——bypassed 前段在早前段已真实执行过，原结果（含 AI 徽标）
-       *  保留（Pending/Skipped 规约：Skipped 仅=分支未走/可选未生效）。 */
+       *  保留（Pending/Skipped 规约：Skipped 仅=分支未走/可选未生效）。
+       * @param {{steps?: Array<object>}} result 一段回放结果
+       * @returns {void}
+       */
       const mergeRunResult = (result) => {
         const stepById = new Map()
         for (const step of result?.steps || []) {
@@ -272,11 +320,19 @@
           }
         }
       }
-      /** 等待下一次 playback:aiDone（事件处理器 resolve；见 aiDone 处理器）。 */
+      /**
+       * 等待下一次 playback:aiDone（事件处理器 resolve；见 aiDone 处理器）。
+       * @returns {Promise<object>} aiDone 事件载荷
+       */
       const waitAiDone = () =>
         new Promise((resolve) => {
           assistedLoop.aiDoneResolve = resolve
         })
+      /**
+       * 一段程序回放：从 resumeFrom 起跑（0 = 全段），结果并入 testResults。
+       * @param {number} resumeFrom 起始扁平下标
+       * @returns {Promise<object>} 一段回放结果
+       */
       const runPhase = async (resumeFrom) => {
         const runOpts = { taskCode: code, recordingId: item.recordingId, variables }
         if (resumeFrom > 0) runOpts.resumeFromStepIndex = resumeFrom
@@ -285,6 +341,13 @@
         renderSummaryWorkspace()
         return result
       }
+      /**
+       * 一段 AI 接管：发起 aiContinue 并等待 aiDone 事件 resolve。
+       * @param {number} fromStepIndex 接管起始扁平下标
+       * @param {string} mode "single" 单步 / "remaining" 剩余全量
+       * @param {string} failureSummary 失败摘要（带给 AI 的上下文）
+       * @returns {Promise<object>} aiDone 事件载荷
+       */
       const takeoverPhase = async (fromStepIndex, mode, failureSummary) => {
         const done = waitAiDone()
         await F.playback.aiContinue({
@@ -384,7 +447,11 @@
 
   /** AI 接管后的自动流程修复：带失败信息与 AI 执行证据重跑细化管线。
    * REFINED 记录 → 直接 version+1 落盘（历史快照兜底，无 pending）；
-   * 原始 Record → REPAIRED- 另存为全新录制（原始流程不动）。 */
+   * REFINED 记录 → 直接 version+1 落盘（历史快照兜底，无 pending）；
+   * 原始 Record → REPAIRED- 另存为全新录制（原始流程不动）。
+   * @param {object} item 接管过的录制项（需 lastTakeover.aiCompleted > 0）
+   * @returns {Promise<void>}
+   */
   async function aiRepairFlowAfterTakeover(item) {
     if (!item?.recordingId || !item.lastTakeover?.aiCompleted) return
     if (item.testRunning || recordingSession().playbackInFlight) return
@@ -462,6 +529,11 @@
       // 全新录制（persistMerged → saveFlow 落盘前再次完整校验），原始流程与
       // 本次测试结果保持原样。
       const now = new Date()
+      /**
+       * 两位补零（REPAIRED 名称的时间段）。
+       * @param {number} value 数值
+       * @returns {string} 补零后的两位文本
+       */
       const pad = (value) => String(value).padStart(2, '0')
       const base =
         'REPAIRED-' +
@@ -687,6 +759,13 @@
     // ok 事件允许覆盖 fail 槽位：AI 单步/全量接管重做的正是程序失败的步骤，
     // 成功后要把 fail 翻转为 pass+ai（AI 徽标）；pass/skip 定局仍不覆盖
     // （迟到/重复事件防护）。!ok 事件维持只写 pending/running 槽。
+    /**
+     * 结果槽是否允许写入：pass/skip 定局不覆盖（迟到/重复事件防护）；
+     * forOk 时 fail 槽也开放——AI 单步/全量接管重做的正是失败的步骤。
+     * @param {number} index 步骤扁平下标
+     * @param {boolean} forOk 是否为 ok 事件的写入
+     * @returns {boolean} 可写为 true
+     */
     const slotOpen = (index, forOk) =>
       Number.isInteger(index) &&
       results[index] &&
@@ -694,7 +773,11 @@
         results[index].status === 'pending' ||
         results[index].status === 'running' ||
         (forOk && results[index].status === 'fail'))
-    /** 下一个待执行槽提为 running；running 视为已占，防突发 skip 流级联标记。 */
+    /**
+     * 下一个待执行槽提为 running；running 视为已占，防突发 skip 流级联标记。
+     * @param {number} fromIndex 已写入结果的槽位下标
+     * @returns {void}
+     */
     const advanceRunning = (fromIndex) => {
       const nextIndex = results.findIndex(
         (result, index) =>

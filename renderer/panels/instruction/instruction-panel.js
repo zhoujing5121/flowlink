@@ -9,7 +9,7 @@
  *  * toggleInstructionDrawer 切换抽屉。ensureInstructionArtifacts 经 host 取
  *  * artifactsPath 挂截图。
  *  * 不负责：字段应用的语义（fields）、防抖台账（persist）、宿主 IPC 编排。
- *  * 主要使用方：app.js（Instruction 页签注册，过渡期别名）、
+ *  * 主要使用方：boot.js（Instruction 页签注册）、
  *  * shared-ui/step-editor.js（事件转接经命名空间调用期取用）。
  * @requires core.namespace, core.dom, core.state, host, panels.instruction.instructionFields, panels.instruction.instructionPersist, panels.process.graph, panels.process.model, recording.groupRecording, sharedUi.stepEditor, workspace.layout, workspace.stepFormat
  */
@@ -44,6 +44,13 @@
     "instructionFields",
     ["toggleInstructionExecution", "moveInstructionStep", "deleteInstructionStep"],
   );
+/**
+ * 渲染 Instruction 页签：分组步骤行（真实 Flow；无 Flow 走加载态/错误态/
+ * 只读回退）、递归组卡（内层默认折叠）、pending 互斥提示。
+ * @param {Element} panel Instruction 页签分区容器
+ * @param {object|null} item 当前聚焦的录制项
+ * @returns {void}
+ */
 function fillInstructionPanel(panel, item) {
   const view = panel.querySelector('[data-result-tab="Instruction"]');
   if (!view) return;
@@ -87,6 +94,13 @@ function fillInstructionPanel(panel, item) {
   // 递归组卡渲染：组卡按层级嵌套（内层组卡位于外层组卡内，默认折叠），
   // 直接叶子步骤行挂在所属组的卡内；编号来自 numberingOf（01/01-01/…）。
   const entryByStep = new Map(flat.entries.map((entry) => [entry.step, entry]));
+  /**
+   * 构建单个步骤行：编号、文本、执行方式徽标（规则与 Process 图一致）、
+   * 可跳过/人工执行 chip、技术抽屉（按展开状态预渲染）。
+   * @param {{step: object, index: number, flattenedStepId: string}} entry 展平条目
+   * @param {object} group 所属组视图（编号映射与 start 用）
+   * @returns {HTMLElement} 步骤行节点（未挂载）
+   */
   const buildStepRow = (entry, group) => {
     const step = entry.step;
     const el = rowTemplate("instructionStepTemplate").cloneNode(true);
@@ -122,6 +136,13 @@ function fillInstructionPanel(panel, item) {
     el.querySelector(".instruction-step-menu").disabled = !editable;
     return el;
   };
+  /**
+   * 递归构建组卡：组头（编号名称/URL 徽标/分支说明/targetSystem chip/Expand）、
+   * 直接叶子步骤行、嵌套子组卡。内层组默认折叠（只留组卡头）。
+   * @param {object} group 组视图
+   * @param {number} depth 嵌套深度（顶层为 0）
+   * @returns {HTMLElement} 组卡节点（未挂载）
+   */
   const buildSection = (group, depth) => {
     const expanded = item.instructionExpanded.includes(group.id);
     const section = rowTemplate("instructionGroupTemplate").cloneNode(true);
@@ -178,6 +199,11 @@ function fillInstructionPanel(panel, item) {
   );
 }
 
+/**
+ * 行内小徽标（可跳过/人工执行）。
+ * @param {string} text 徽标文本
+ * @returns {HTMLElement} chip 节点（未挂载）
+ */
 function instructionChip(text) {
   const chip = document.createElement("span");
   chip.className = "instruction-chip";
@@ -185,6 +211,12 @@ function instructionChip(text) {
   return chip;
 }
 
+/**
+ * 组卡头的地址徽标：主机名 + 非根路径；无法解析的 URL 去协议头后原样显示。
+ * @param {string} url 页面地址
+ * @param {number} tab 标签页序号（1 起）
+ * @returns {string} 徽标文本
+ */
 function urlBadgeText(url, tab) {
   try {
     const parsed = new URL(url);
@@ -197,7 +229,12 @@ function urlBadgeText(url, tab) {
   }
 }
 
-/** 未保存为 Flow 的条目（演示 / 草稿）：只读行文本，不提供编辑。 */
+/**
+ * 未保存为 Flow 的条目（演示 / 草稿）：只读行文本，不提供编辑。
+ * @param {Element} container 步骤容器（.grouped-steps）
+ * @param {object} item 录制项
+ * @returns {void}
+ */
 function renderInstructionReadonly(container, item) {
   const groups = ensureProcessGroups(item);
   container.replaceChildren(
@@ -225,7 +262,12 @@ function renderInstructionReadonly(container, item) {
   );
 }
 
-/** 只读 artifacts（crop 截图 URL）：主进程做路径白名单校验；结果缓存在录制项上。 */
+/**
+ * 只读 artifacts（crop 截图 URL）：主进程做路径白名单校验；结果缓存在录制项上，
+ * 加载完成后停留在 Instruction 页签时重绘一次。
+ * @param {object|null} item 录制项
+ * @returns {void}
+ */
 function ensureInstructionArtifacts(item) {
   if (!item || item.instructionArtifacts || item.instructionArtifactsLoading)
     return;
@@ -250,7 +292,13 @@ function ensureInstructionArtifacts(item) {
     });
 }
 
-/** 步骤 value 的掩码：密码字段的明文输入以圆点展示，secret 变量模板串原样展示。 */
+/**
+ * 步骤 value 的掩码：密码字段的明文输入以圆点展示，secret 变量模板串原样展示
+ * （模板引用不是明文，无需掩码——与"密码值保持模板引用"的不变量一致）。
+ * @param {object} item 录制项（查变量表判断 secret）
+ * @param {{value?: string, target?: object}} step 步骤对象
+ * @returns {{value: string, masked: boolean}} 展示值与是否已掩码
+ */
 function maskedInputValue(item, step) {
   const raw = String(step.value ?? "");
   const match = raw.match(/^\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$/);
@@ -267,6 +315,11 @@ function maskedInputValue(item, step) {
   return { value: raw, masked: false };
 }
 
+/**
+ * 候选值的单行展示：字符串原样，对象取 name/text/role 再退 JSON 序列化。
+ * @param {{value?: unknown}} candidate 元素候选
+ * @returns {string} 展示文本；无值为空串
+ */
 function candidateValueText(candidate) {
   const value = candidate?.value;
   if (value == null) return "";
@@ -276,21 +329,58 @@ function candidateValueText(candidate) {
   return String(value);
 }
 
-/** 技术抽屉：按 kind 输出结构化字段（字段矩阵见 docs/archive/plan-instruction-revamp.md §3.2）。 */
+/**
+ * 技术抽屉：按 kind 输出结构化字段（字段矩阵见 docs/archive/plan-instruction-revamp.md
+ * §3.2）、执行方式/超时/沉降/期望结果通用区，元素类步骤追加目标查看器。
+ * @param {Element} fieldsEl 抽屉容器（.step-detail-fields）
+ * @param {object} item 录制项
+ * @param {{step: object, index: number, groupId: string|null}} entry 展平条目
+ * @param {{steps: object[], entries: object[]}} flat 展平结果
+ * @returns {void}
+ */
 function renderInstructionDrawer(fieldsEl, item, entry, flat) {
   const step = entry.step;
   fieldsEl.dataset.built = "true";
   fieldsEl.replaceChildren();
   const editable = instructionEditable(item);
+  /**
+   * 字段标记的 HTML 转义（抽屉用 innerHTML 拼装，所有插值必须经它）。
+   * @param {unknown} value 任意值
+   * @returns {string} 转义后的文本
+   */
   const esc = (value) => escapeHTML(String(value ?? ""));
   const dis = editable ? "" : " disabled";
   const groups = item.processFlow.steps.filter(
     (candidate) => candidate?.kind === "group",
   );
+  /**
+   * 文本输入框的标记（data-step-field 驱动字段管线）。
+   * @param {string} field 字段名
+   * @param {string} label 标签文本
+   * @param {unknown} value 当前值
+   * @param {string} [extra=""] 附加属性串
+   * @returns {string} 标记
+   */
   const text = (field, label, value, extra = "") =>
     `<label>${label}<input type="text" data-step-field="${field}" value="${esc(value)}"${dis}${extra}></label>`;
+  /**
+   * 数字输入框的标记（空值输出空框）。
+   * @param {string} field 字段名
+   * @param {string} label 标签文本
+   * @param {number|string|undefined|null} value 当前值
+   * @param {string} [extra=""] 附加属性串
+   * @returns {string} 标记
+   */
   const number = (field, label, value, extra = "") =>
     `<label>${label}<input type="number" data-step-field="${field}" value="${value === undefined || value === null ? "" : esc(value)}"${dis}${extra}></label>`;
+  /**
+   * 下拉框的标记（按当前值匹配选中项）。
+   * @param {string} field 字段名
+   * @param {string} label 标签文本
+   * @param {Array<{value: string|number, label: string}>} options 选项
+   * @param {string|number|undefined|null} current 当前值
+   * @returns {string} 标记
+   */
   const select = (field, label, options, current) =>
     `<label>${label}<select data-step-field="${field}"${dis}>${options
       .map(
@@ -298,8 +388,24 @@ function renderInstructionDrawer(fieldsEl, item, entry, flat) {
           `<option value="${esc(option.value)}"${String(option.value) === String(current ?? "") ? " selected" : ""}>${esc(option.label)}</option>`,
       )
       .join("")}</select></label>`;
+  /**
+   * 复选框的标记。
+   * @param {string} field 字段名
+   * @param {string} label 标签文本
+   * @param {boolean} checked 是否勾选
+   * @param {string} [extra=""] 附加属性串
+   * @returns {string} 标记
+   */
   const check = (field, label, checked, extra = "") =>
     `<label class="instruction-check">${label}<input type="checkbox" data-step-field="${field}"${checked ? " checked" : ""}${dis}${extra}></label>`;
+  /**
+   * 多行文本域的标记。
+   * @param {string} field 字段名
+   * @param {string} label 标签文本
+   * @param {unknown} value 当前值
+   * @param {string} [extra=""] 附加属性串
+   * @returns {string} 标记
+   */
   const area = (field, label, value, extra = "") =>
     `<label>${label}<textarea data-step-field="${field}" rows="3"${dis}${extra}>${esc(value)}</textarea></label>`;
 
@@ -432,6 +538,11 @@ function renderInstructionDrawer(fieldsEl, item, entry, flat) {
       if (step.kind === "condition") {
         // 分支目标 = 同 Flow 内任意已存在步骤（缺省 = 顺序继续）。
         const stepOptions = [{ value: "", label: "（缺省：顺序继续）" }];
+        /**
+         * 递归收集全部步骤作为分支目标选项（排除自身；组不下拉）。
+         * @param {Array<object>} list 步骤树（顶层列表）
+         * @returns {void}
+         */
         const collectSteps = (list) => {
           for (const candidate of list || []) {
             if (candidate?.kind === "group") collectSteps(candidate.steps);
@@ -627,7 +738,14 @@ function renderInstructionDrawer(fieldsEl, item, entry, flat) {
   fieldsEl.appendChild(hint);
 }
 
-/** 目标查看器：证据展示 + 元素库引用 + 重录该组；不可自由文本改定位。 */
+/**
+ * 目标查看器：证据展示（crop 截图 + 指纹事实 + 候选列表）+ 元素库引用下拉 +
+ * 重录该组入口；不支持自由文本改定位（元素证据 immutable 的不变量）。
+ * @param {Element} fieldsEl 抽屉容器
+ * @param {object} item 录制项
+ * @param {{step: object, index: number, groupId: string|null, flattenedStepId: string}} entry 展平条目
+ * @returns {void}
+ */
 function appendTargetViewer(fieldsEl, item, entry) {
   const step = entry.step;
   const ref = step.kind === "drag" ? step.from : step.target;
@@ -681,6 +799,12 @@ function appendTargetViewer(fieldsEl, item, entry) {
     }
     const facts = document.createElement("dl");
     facts.className = "target-facts";
+    /**
+     * 追加一条"术语 — 说明"（空说明跳过）。
+     * @param {string} term 术语
+     * @param {string|undefined} detail 说明
+     * @returns {void}
+     */
     const addFact = (term, detail) => {
       if (!detail) return;
       const dt = document.createElement("dt");
@@ -755,7 +879,14 @@ function appendTargetViewer(fieldsEl, item, entry) {
   fieldsEl.appendChild(box);
 }
 
-/** 行内编辑一句话描述：Enter/失焦保存（写 step.label 并立即落盘），Esc 取消。 */
+/**
+ * 行内编辑一句话描述：Enter/失焦保存（写 step.label 并立即落盘），Esc 取消。
+ * 清空保存恢复默认措辞（删除 step.label，回到 processStepLabel 合成）。
+ * @param {HTMLElement} row 步骤行
+ * @param {object} item 录制项
+ * @param {{step: object, index: number, flattenedStepId: string}} entry 展平条目
+ * @returns {void}
+ */
 function beginInlineLabelEdit(row, item, entry) {
   if (!instructionEditable(item)) return;
   if (row.querySelector(".instruction-label-editor")) return;
@@ -768,6 +899,10 @@ function beginInlineLabelEdit(row, item, entry) {
   editor.setAttribute("aria-label", "步骤描述");
   textEl.hidden = true;
   textEl.after(editor);
+  /**
+   * 按内容自适应编辑框高度（输入时随时调用）。
+   * @returns {void}
+   */
   const autoSize = () => {
     editor.style.height = "auto";
     editor.style.height = Math.max(28, editor.scrollHeight) + "px";
@@ -775,6 +910,12 @@ function beginInlineLabelEdit(row, item, entry) {
   autoSize();
   editor.oninput = autoSize;
   let done = false;
+  /**
+   * 编辑框的统一出口：done 防重入（Enter 后紧跟的 blur 不会二次提交）；
+   * apply 为 false 只还原显示，不写值。
+   * @param {boolean} apply true 保存，false 取消
+   * @returns {void}
+   */
   const close = (apply) => {
     if (done) return;
     done = true;
@@ -807,13 +948,27 @@ function beginInlineLabelEdit(row, item, entry) {
 }
 
 let instructionMenuEl = null;
+/**
+ * 步骤菜单的 Esc 关闭（document 级监听，菜单打开期间挂载）。
+ * @param {KeyboardEvent} e 键盘事件
+ * @returns {void}
+ */
 function onInstructionMenuKey(e) {
   if (e.key === "Escape") closeInstructionStepMenu();
 }
+/**
+ * 步骤菜单的外点关闭（document 级 pointerdown 监听，菜单打开期间挂载）。
+ * @param {PointerEvent} e 指针事件
+ * @returns {void}
+ */
 function onInstructionMenuPointerDown(e) {
   if (instructionMenuEl && !instructionMenuEl.contains(e.target))
     closeInstructionStepMenu();
 }
+/**
+ * 关闭并卸载步骤菜单及其 document 级监听。
+ * @returns {void}
+ */
 function closeInstructionStepMenu() {
   instructionMenuEl?.remove();
   instructionMenuEl = null;
@@ -821,6 +976,13 @@ function closeInstructionStepMenu() {
   document.removeEventListener("pointerdown", onInstructionMenuPointerDown);
 }
 
+/**
+ * 打开步骤菜单：按步骤与组内位置计算各菜单项的可用态（执行方式切换对
+ * wait/assert/condition 禁用、上移/下移对 condition 禁用、首/末步边界），
+ * 定位到按钮下方并挂 document 级关闭监听。菜单点击按 data-menu-key 分发。
+ * @param {HTMLElement} button 菜单触发按钮
+ * @returns {void}
+ */
 function openInstructionStepMenu(button) {
   const item = currentAssistantItem();
   const row = button.closest(".instruction-step");
@@ -948,6 +1110,14 @@ function openInstructionStepMenu(button) {
   };
 }
 
+/**
+ * 展开/收起步骤的技术抽屉并记录在录制项上（instructionStepOpen），
+ * 重开抽屉时按需补渲染（dataset.built 标记）。
+ * @param {object} item 录制项
+ * @param {HTMLElement} row 步骤行
+ * @param {{step: object, index: number, flattenedStepId: string}} entry 展平条目
+ * @returns {void}
+ */
 function toggleInstructionDrawer(item, row, entry) {
   const fields = row.querySelector(".step-detail-fields");
   if (!fields) return;
@@ -962,9 +1132,6 @@ function toggleInstructionDrawer(item, row, entry) {
     ? item.instructionStepOpen.filter((value) => value !== id)
     : [...item.instructionStepOpen, id];
 }
-
-/** 切换步骤执行方式（manual ⇄ 省略=automated）：录制/手动添加默认 manual、
- * Refine 由 AI 判定后，此处是用户的人工改判入口。失败回滚并提示。 */
 
   // Instruction 域的模块叶子（目录级命名空间 UI.panels.instruction 由 persist 创建）。
   UI.panels.instruction.instructionPanel = { fillInstructionPanel, instructionChip, urlBadgeText, renderInstructionReadonly, ensureInstructionArtifacts, maskedInputValue, candidateValueText, renderInstructionDrawer, appendTargetViewer, beginInlineLabelEdit, openInstructionStepMenu, closeInstructionStepMenu, toggleInstructionDrawer };

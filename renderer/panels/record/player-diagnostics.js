@@ -19,6 +19,13 @@
   const { showFlowlinkNotice } = UI.require(UI.sharedUi, "notifications", ["showFlowlinkNotice"]);
   // 先加载方持有后加载方的命名空间根（design D5 补充）：会话读数在调用期解析。
   const recordModules = UI.panels.record = UI.panels.record || {};
+/**
+ * 剪贴板 API 不可用时的复制兜底：隐藏 textarea + execCommand("copy")。
+ * 成功经 done 回调通知，失败用轻提示引导手动复制。
+ * @param {string} text 要复制的文本
+ * @param {() => void} [done] 复制成功回调
+ * @returns {void}
+ */
 function copyTextFallback(text, done) {
   const textarea = document.createElement("textarea");
   textarea.value = text;
@@ -35,9 +42,18 @@ function copyTextFallback(text, done) {
   textarea.remove();
 }
 
-/** 统计 document.styleSheets 中 .replayer-* 规则命中情况（跨域表记 access denied）。 */
+/**
+ * 统计 document.styleSheets 中 .replayer-* 规则命中情况（跨域表记 access denied）。
+ * @returns {{sheets: number, denied: number, rules: number, matchedSheets: string[]}} 扫描结果
+ */
 function rrwebVendorCssDiagnostics() {
   const result = { sheets: 0, denied: 0, rules: 0, matchedSheets: [] };
+  /**
+   * 递归统计一条样式表内命中的 .replayer-* 规则数（含嵌套规则）。
+   * @param {Array<CSSRule>} rules 规则列表
+   * @param {string} sheetLabel 样式表标签（诊断输出用）
+   * @returns {number} 命中数
+   */
   const countRules = (rules, sheetLabel) => {
     let found = 0;
     for (const rule of rules) {
@@ -62,9 +78,20 @@ function rrwebVendorCssDiagnostics() {
   return result;
 }
 
-/** 采集当前回放环境事实，生成纯文本诊断报告；任何子项失败都不抛异常。 */
+/**
+ * 采集当前回放环境事实（会话阶段/事件数/标签页可用性、vendor 样式、
+ * 活动实例的 DOM 与 iframe 状态、布局尺寸），生成纯文本诊断报告；
+ * 任何子项失败都不抛异常（记为失败行）——诊断本身必须在坏环境下也能出报告。
+ * @param {HTMLElement|null} root 播放器根元素
+ * @returns {string} 多行诊断报告
+ */
 function collectRrwebDiagnostics(root) {
   const lines = [];
+  /**
+   * 追加一行诊断输出。
+   * @param {string} line 输出行
+   * @returns {void}
+   */
   const push = (line) => lines.push(line);
   push("FlowLink rrweb replay diagnostics");
   push("generated: " + new Date().toISOString());
@@ -120,6 +147,11 @@ function collectRrwebDiagnostics(root) {
   }
   push("");
   push("[live session]");
+  /**
+   * 元素计算样式的单行摘要（缺失/失败都不抛异常）。
+   * @param {Element|null} el 目标元素
+   * @returns {string} 摘要文本
+   */
   const describeEl = (el) => {
     if (!el) return "(missing)";
     try {
@@ -138,6 +170,11 @@ function collectRrwebDiagnostics(root) {
       return "(computed style failed: " + (err?.message || err) + ")";
     }
   };
+  /**
+   * 元素包围盒的单行摘要（缺失/失败都不抛异常）。
+   * @param {Element|null} el 目标元素
+   * @returns {string} 摘要文本
+   */
   const describeRect = (el) => {
     if (!el) return "(missing)";
     try {
@@ -271,6 +308,12 @@ function collectRrwebDiagnostics(root) {
   return lines.join("\n");
 }
 
+/**
+ * 在播放器根内渲染诊断报告（collectRrwebDiagnostics 产物写入
+ * .rrweb-diagnostic 盒并显示；根元素缺失或无报告盒时静默）。
+ * @param {HTMLElement|null} root 播放器根元素
+ * @returns {void}
+ */
 function showRrwebDiagnostics(root) {
   if (!root) return;
   const box = root.querySelector(".rrweb-diagnostic");

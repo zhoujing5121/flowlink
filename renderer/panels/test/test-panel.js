@@ -6,8 +6,8 @@
  * testStepNode 渲染单行（状态图标 + AI 徽标 + 失败详情）；testGroupStatus 聚合
  * 组节状态（fail > running > pass > 全跳过 > pending）；resetTestExecutionStatus
  * 在进入/离开 Test 页签时复位执行标记（页签注册表的 reset）。
- * 不负责：运行编排（run-controller.js）、AI 面板的进度消费（过渡期 app.js）。
- * 主要使用方：app.js（页签注册与 AI 面板，过渡期别名）。
+ * 不负责：运行编排（run-controller.js）、AI 面板的进度消费（ai/ai-pane.js）。
+ * 主要使用方：boot.js（页签注册）、ai/ai-pane.js（运行进度渲染）。
  * @requires core.namespace, core.dom, panels.process.model, workspace.stepFormat
  */
 
@@ -19,8 +19,13 @@
   const { STEP_KIND_TEXT } = UI.require(UI.workspace, "stepFormat", ["STEP_KIND_TEXT"]);
 
 const invalidateReferenceVariables = UI.panels.reference.referenceFiles.invalidateReferenceVariables;
-// ---- 过渡期桥接结束 ----
 
+/**
+ * 步骤的展示名：label → text → 按 kind 合成（kind 文本 + URL/值/目标候选）。
+ * @param {object|null} step Flow 步骤对象
+ * @param {number} index 步骤下标（缺步骤时的兜底序号）
+ * @returns {string} 展示名
+ */
 function testStepLabel(step, index) {
   if (!step) return `Step ${index + 1}`;
   if (step.label?.trim()) return step.label.trim();
@@ -33,6 +38,13 @@ function testStepLabel(step, index) {
   return `${kindText}${extra ? ` · ${String(extra).replace(/^(?:https?:\/\/)/, "")}` : ""}`;
 }
 
+/**
+ * 渲染单个步骤行（状态图标 + AI 徽标 + 失败详情）。
+ * @param {object|string} step 步骤对象或已合成的展示文本
+ * @param {number} index 步骤下标
+ * @param {{status?: string, ai?: boolean, error?: {message: string}}|undefined} result 回放结果
+ * @returns {HTMLElement} 步骤行节点（未挂载）
+ */
 function testStepNode(step, index, result) {
   const status = result?.status || "pending";
   const label =
@@ -64,6 +76,12 @@ function testStepNode(step, index, result) {
   return node;
 }
 
+/**
+ * 复位录制项的执行标记（进入/离开 Test 页签时由页签注册表的 reset 调用）：
+ * testRunning 清零、结果全部回到 pending（上次运行的图标不再残留）。
+ * @param {object|null} item 录制项
+ * @returns {void}
+ */
 function resetTestExecutionStatus(item) {
   if (!item) return;
   const steps = item.testFlowSteps?.length
@@ -77,6 +95,8 @@ function resetTestExecutionStatus(item) {
  * Test 进度列表按组分节：与 Process 图上的组一一对应。
  * 分组依据 flattenedStepId 前缀（顶层组 id；无前缀的连续裸步骤归入"未分组"节）；
  * 名称/编号优先取 ensureProcessGroups 视图（processFlow 已加载时）。
+ * @param {object} item 录制项（testFlowSteps/testResults/processFlow）
+ * @returns {Array<{key: string, rows: Array<object>, number: string, name: string}>} 分节列表
  */
 function testProgressGroups(item) {
   const steps = item.testFlowSteps?.length
@@ -108,7 +128,11 @@ function testProgressGroups(item) {
   return sections;
 }
 
-/** 组节聚合状态：fail > running > pass > 全跳过（分支未走） > pending */
+/**
+ * 组节聚合状态：fail > running > pass > 全跳过（分支未走） > pending。
+ * @param {Array<{result?: {status?: string}}>} rows 组节的步骤行
+ * @returns {string} "fail" | "running" | "pass" | "skipped" | "pending"
+ */
 function testGroupStatus(rows) {
   let fail = false;
   let running = false;

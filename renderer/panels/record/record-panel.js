@@ -6,7 +6,7 @@
  *  * 截图放大灯箱（[data-screenshot-zoom] 触发，Record 截图墙使用；由
  *  * workspace/layout 在加载期经命名空间调用一次）。
  *  * 不负责：回放会话的挂载细节（session-player.js）、诊断（player-diagnostics.js）。
- *  * 主要使用方：app.js（Record 页签注册，过渡期别名）、workspace/layout.js。
+ *  * 主要使用方：boot.js（Record 页签注册）、workspace/layout.js。
  * @requires core.namespace, core.dom, panels.record.sessionPlayer
  */
 
@@ -19,6 +19,13 @@
     "teardownRrwebPlayer",
   ]);
 
+/**
+ * 填充 Record 页签：rrweb 录制（media.rrwebDir）挂载 DOM 事件回放器，
+ * 旧 webm 录制走 video/poster 展示；两种形态都渲染步骤截图墙。
+ * @param {Element} panel Record 页签分区容器
+ * @param {object|null} item 当前聚焦的录制项
+ * @returns {void}
+ */
 function fillRecordPanel(panel, item) {
   const section = panel.querySelector('[data-result-tab="Record"]');
   const media = item?.media || {},
@@ -66,6 +73,13 @@ function fillRecordPanel(panel, item) {
   renderRecordingScreenshots(section, screenshots);
 }
 
+/**
+ * 渲染步骤截图墙：无截图（旧录制 / 截图采集被禁用）时显示空态说明，
+ * 不渲染占位块——截图与步骤数不强制对齐（见 profile-drawer 的截图裁剪）。
+ * @param {Element} section Record 页签分区
+ * @param {Array<{image: string, name: string}>} screenshots 截图清单
+ * @returns {void}
+ */
 function renderRecordingScreenshots(section, screenshots) {
   const wall = section.querySelector(".recording-screenshots");
   // 步骤截图墙：无截图（旧录制 / 步骤截图采集被禁用）时显示空态说明，不渲染占位块。
@@ -92,10 +106,12 @@ function renderRecordingScreenshots(section, screenshots) {
   );
 }
 
-/* ================================================================
- * rrweb 回放器（Record 标签页）：每个标签页一个 Replayer 实例，
- * 由统一主时钟按 activation 时间线驱动显示与播放。
- * ================================================================ */
+/**
+ * 摘要面板级的截图放大灯箱（委托监听 [data-screenshot-zoom]）：打开模态
+ * <dialog> 展示原图，点击遮罩或 Close 关闭。面板级绑定一次（dataset 标记防重），
+ * Record 截图墙与 Reference 等区域的截图共用。
+ * @returns {void}
+ */
 function bindScreenshotZoom() {
   const panel = byId("summaryResultPanel");
   if (!panel || panel.dataset.screenshotZoomBound) return;

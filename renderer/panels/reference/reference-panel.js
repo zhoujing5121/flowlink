@@ -8,8 +8,8 @@
  *  * （经 panels.process.panel 的 jumpToProcessGroup）；bindReferenceFiles 接线
  *  * 上传/覆盖/删除/校验；showReferenceEditor 是对象编辑对话框；
  *  * downloadReferenceArchive 打包选中附件（ZIP，不压缩）。
- *  * 不负责：文件与变量的持久化（reference-files.js）、截图灯箱（app.js 过渡期）。
- *  * 主要使用方：app.js（Reference 页签注册，过渡期别名）、workspace/layout.js
+ *  * 不负责：文件与变量的持久化（reference-files.js）、截图灯箱（panels/record）。
+ *  * 主要使用方：boot.js（Reference 页签注册）、workspace/layout.js
  *  * （bindReferenceFiles 经命名空间调用）。
  * @requires core.namespace, core.dom, core.state, host, panels.process.panel, panels.reference.referenceFiles, sharedUi.dialogs, workspace.layout, workspace.stepFormat
  */
@@ -42,6 +42,11 @@
 /* ---------- Reference：类型目录（经 preload IPC 取唯一来源，渲染层不复制映射表） ---------- */
 let referenceTypeDisplayMap = null;
 let referenceCatalogPromise = null;
+/**
+ * 类型目录的唯一来源（host.reference.catalog）：加载期预取一次并缓存 Promise
+ * （失败缓存 null，避免反复打失败的 IPC）。
+ * @returns {Promise<object|null>} 类型目录
+ */
 function referenceCatalog() {
   referenceCatalogPromise ??= host.reference.catalog().catch(() => null);
   return referenceCatalogPromise;
@@ -52,16 +57,29 @@ void referenceCatalog().then((catalog) => {
       catalog.types.map((type) => [type.value, type.display]),
     );
 });
+/**
+ * 类型键 → 展示名；目录未就绪或未知类型原样返回。
+ * @param {string} type 类型键
+ * @returns {string} 展示名
+ */
 function displayTypeOf(type) {
   return (referenceTypeDisplayMap && referenceTypeDisplayMap[type]) || type;
 }
 
-/** 文件类类型（excel/word/csv/md/file）：值 = 持久化附件（上传控件编辑，回放注入绝对路径） */
+/**
+ * 文件类类型（excel/word/csv/md/file）：值 = 持久化附件（上传控件编辑，回放注入绝对路径）
+ * @param {string} type 类型键
+ * @returns {boolean} 文件类为 true
+ */
 function isFileClassType(type) {
   return ["excel", "word", "csv", "md", "file"].includes(type);
 }
 
-/** 活动关联选项：当前 Flow 顶层分组（Refine 后）；无分组 = 整段录制（隐含活动） */
+/**
+ * 活动关联选项：当前 Flow 顶层分组（Refine 后）；无分组 = 整段录制（隐含活动）
+ * @param {object|null} item 录制项
+ * @returns {Array<{id: string, label: string}>} 活动选项
+ */
 function referenceActivityOptions(item) {
   const groups = (item?.referenceFlow?.steps || []).filter(
     (step) => step && step.kind === "group",
@@ -70,7 +88,13 @@ function referenceActivityOptions(item) {
 }
 
 
-/** 活动列：每个已选活动一行徽片（可点击跳转 Process 高亮）；原始录制整段活动为纯文本 */
+/**
+ * 活动列：每个已选活动一行徽片（可点击跳转 Process 高亮）；原始录制整段
+ * 活动为纯文本（不可点击——它没有组 id 可跳）。
+ * @param {object|null} item 录制项
+ * @param {object} reference Reference 行对象
+ * @returns {HTMLElement} 活动列容器（未挂载）
+ */
 function referenceActivityChips(item, reference) {
   const container = document.createElement("div");
   container.className = "reference-activity-chips";
@@ -100,6 +124,13 @@ function referenceActivityChips(item, reference) {
   return container;
 }
 
+/**
+ * 渲染 Reference 表：闸门违规块、对象/文件行（持久化文件行经 host.reference.fileUrl
+ * 换临时下载链接）、加载状态行与按钮可用态。
+ * @param {Element} panel Reference 页签分区容器
+ * @param {object|null} item 当前聚焦的录制项
+ * @returns {void}
+ */
 function fillReferencePanel(panel, item) {
   const section = panel.querySelector('[data-result-tab="Reference"]');
   const files = ensureReferenceFiles(item);
@@ -199,10 +230,20 @@ function fillReferencePanel(panel, item) {
   );
 }
 
+/**
+ * 绑定 Reference 区的全部事件（每次重渲染后重新调用）：全选框、Download、
+ * Add 对话框、行级编辑/删除委托、类型切换换值栏控件、对象编辑表单提交
+ * （校验 → 原子保存 → 附件元数据回填）。
+ * @returns {void}
+ */
 function bindReferenceFiles() {
   const panel = byId("summaryResultPanel"),
     item = currentAssistantItem();
   if (!panel || !item) return;
+  /**
+   * 局部重绘入口：重填表并重绑事件（表行是整表替换的，委托也要重挂）。
+   * @returns {void}
+   */
   const redraw = () => {
     fillReferencePanel(panel, item);
     bindReferenceFiles();
@@ -224,6 +265,10 @@ function bindReferenceFiles() {
     }
   });
   const all = panel.querySelector("#referenceSelectAll");
+  /**
+   * 同步全选框三态、Download 可用态与各行勾选框（勾选/删除后调用）。
+   * @returns {void}
+   */
   const syncChecks = () => {
     const files = ensureReferenceFiles(item),
       count = files.filter((file) => file.selected).length;
@@ -463,6 +508,16 @@ function bindReferenceFiles() {
   };
 }
 
+/**
+ * 对象编辑对话框：文件行显示重命名表单；变量对象显示完整编辑器
+ * （基本信息/规则/活动关联/值栏控件——文件类为上传控件，密钥为掩码，
+ * 其余为文本输入）。附件状态挂在 dialog 上（__referenceAttachmentState），
+ * 由 bindReferenceFiles 的 onsubmit 跨闭包读取。
+ * @param {HTMLDialogElement} dialog 对话框元素
+ * @param {object|null} reference 被编辑的对象；null 新建
+ * @param {object} item 录制项（活动选项与保存目标）
+ * @returns {void}
+ */
 function showReferenceEditor(dialog, reference, item) {
   if (reference && reference.kind !== "variable") {
     // 文件行：保持旧的重命名表单（持久化文件行的编辑入口在渲染层隐藏）
@@ -500,6 +555,10 @@ function showReferenceEditor(dialog, reference, item) {
     removed: false,
   };
   dialog.__referenceAttachmentState = attachmentState;
+  /**
+   * 值栏当前应显示的附件名：新选文件优先，其次未删除的既有附件。
+   * @returns {string} 附件名；无附件为空串
+   */
   const currentAttachmentName = () =>
     attachmentState.pending?.fileName ??
     (attachmentState.removed || !attachmentState.kept ? "" : attachmentState.kept.name);
@@ -510,7 +569,11 @@ function showReferenceEditor(dialog, reference, item) {
     md: ".md,.markdown",
     file: "",
   };
-  /** 值栏控件：文件类 = 上传控件（选择/覆盖/删除）；密钥 = 掩码；其余 = 文本输入 */
+  /**
+   * 值栏控件标记：文件类 = 上传控件（选择/覆盖/删除）；密钥 = 掩码；其余 = 文本输入
+   * @param {string} type 类型键
+   * @returns {string} 值栏控件的 HTML
+   */
   const valueControlMarkup = (type) => {
     if (isFileClassType(type)) {
       const name = currentAttachmentName();
@@ -524,7 +587,16 @@ function showReferenceEditor(dialog, reference, item) {
   dialog.querySelector("[name=referenceLabel]").focus();
 
   // ---- 值栏控件：文件类 = 上传控件（选择/覆盖/删除），随类型切换重渲染（文本值保留） ----
+  /**
+   * 取对话框内当前表单（类型切换会整块重渲染，每次现查）。
+   * @returns {HTMLFormElement} 表单元素
+   */
   const form0 = () => dialog.querySelector("form");
+  /**
+   * 重渲染值栏控件（类型切换时）：保留已输入的文本值，重挂上传事件。
+   * @param {string} type 新类型键
+   * @returns {void}
+   */
   const renderValueControl = (type) => {
     const slot = form0().querySelector("[data-value-slot]");
     if (!slot) return;
@@ -535,6 +607,11 @@ function showReferenceEditor(dialog, reference, item) {
       form0().elements.referenceValue.value = previousValue;
     bindUploadEvents();
   };
+  /**
+   * 挂上传控件事件：选择器打开期间抑制抽屉 Escape（cancel 时提前解除），
+   * 选中的文件进 attachmentState.pending（保存时随原子写入上传）。
+   * @returns {void}
+   */
   const bindUploadEvents = () => {
     const form = form0();
     const trigger = form.querySelector("[data-reference-upload-trigger]");
@@ -575,6 +652,13 @@ function showReferenceEditor(dialog, reference, item) {
   });
 }
 
+/**
+ * Download 打包选中附件为 ZIP（存储式、不压缩）：对象附件与持久化文件行
+ * 经 host.reference.attachmentBytes 读取；会话内新选未保存的文件直接用
+ * 其 File 对象。无附件时不产生下载。
+ * @param {object} item 录制项
+ * @returns {Promise<void>}
+ */
 async function downloadReferenceArchive(item) {
   // Download 打包仅含附件（simplify-reference-rules）：对象附件 + 持久化文件行；
   // 占位导出已移除，无附件的变量行不再导出 .txt。
@@ -584,6 +668,11 @@ async function downloadReferenceArchive(item) {
     appState.currentFlow
   );
   const files = [];
+  /**
+   * 经 IPC 读取一个落盘附件的字节（ZIP 打包用）。
+   * @param {string} path 附件绝对路径
+   * @returns {Promise<Uint8Array>} 文件字节
+   */
   const readBytes = async (path) =>
     new Uint8Array(
       await host.reference.attachmentBytes({
@@ -624,6 +713,11 @@ async function downloadReferenceArchive(item) {
     central = [];
   let offset = 0,
     centralSize = 0;
+  /**
+   * CRC-32（ZIP 本地头与中央目录的校验字段；查表法省表、逐位计算）。
+   * @param {Uint8Array} data 文件字节
+   * @returns {number} CRC-32 校验值（无符号）
+   */
   const crc32 = (data) => {
     let crc = 0xffffffff;
     for (const byte of data) {

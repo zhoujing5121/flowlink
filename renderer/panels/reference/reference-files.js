@@ -12,7 +12,7 @@
  *  * window 直呼），本模块加载时挂载——不属于 window.flowlink 边界。
  *  * 不负责：Reference 面板渲染与对象编辑对话框（reference-panel.js）。
  *  * 主要使用方：reference-panel.js、recording/recording-list.js（合并时校验）、
- *  * 过渡期的 app.js（pending 决议失效水合）、bridge.js（回放变量）。
+ *  * ai/pending-update.js（pending 决议失效水合）、panels/test（回放变量与闸门）。
  * @requires core.namespace, core.state, host, sharedUi.notifications, workspace.layout
  */
 
@@ -27,6 +27,11 @@
   UI.panels = UI.panels || {};
   UI.panels.reference = UI.panels.reference || {};
 let referenceSequence = 0;
+/**
+ * 取（必要时初始化）录制项的 Reference 清单数组。
+ * @param {object|null} item 录制项
+ * @returns {Array<object>} 引用清单（原地维护）
+ */
 function ensureReferenceFiles(item) {
   if (!item) return [];
   if (!item.references) item.references = [];
@@ -36,6 +41,13 @@ function ensureReferenceFiles(item) {
 // A refined Flow can replace the variable definitions while keeping the same recording item.
 // Invalidate only variable rows (uploaded Reference files remain session-local) and use a
 // generation token so an older in-flight load cannot overwrite the refreshed definitions.
+/**
+ * 使录制项的 Reference 变量水合失效：只清变量行（上传的文件仍是会话内的），
+ * 并递增代数令牌让在途的旧加载无法覆盖刷新后的定义。Refine 替换变量定义、
+ * pending 决议后调用。
+ * @param {object|null} item 录制项
+ * @returns {void}
+ */
 function invalidateReferenceVariables(item) {
   if (!item) return;
   item.referenceVariablesGeneration = (item.referenceVariablesGeneration || 0) + 1;
@@ -46,6 +58,12 @@ function invalidateReferenceVariables(item) {
   item.referenceLoadError = "";
 }
 
+/**
+ * 从磁盘 Flow 水合 Reference 变量行（只加载一次；代数令牌防止旧覆盖新）。
+ * Flow 变量中清单里没有的按默认值补行；水合后对账持久化文件行。
+ * @param {object} item 录制项
+ * @returns {Promise<boolean>} 新完成水合为 true；已加载/在途/失败为 false
+ */
 async function hydrateReferenceVariables(item) {
   if (!item || item.referenceVariablesLoaded || item.referenceVariablesLoading) return false;
   if (!item.recordingId || !item.flowFile) {
@@ -100,7 +118,12 @@ async function hydrateReferenceVariables(item) {
   }
 }
 
-/** 上传文件行 ←→ flow.referenceFiles 对账：刷新后按落盘元数据重建（重启不丢） */
+/**
+ * 持久化文件行 ←→ flow.referenceFiles 对账：会话内的持久化行全部移除后按
+ * 落盘元数据重建（重启后文件行不丢）。
+ * @param {object|null} item 录制项
+ * @returns {void}
+ */
 function syncPersistedReferenceFileRows(item) {
   if (!item || !Array.isArray(item.references)) return;
   item.references = item.references.filter((reference) => !reference.persistedId);
@@ -117,7 +140,11 @@ function syncPersistedReferenceFileRows(item) {
   }
 }
 
-/** 上传/删除后的持久化文件刷新：重新加载 flow 元数据并重建文件行 */
+/**
+ * 上传/删除后的持久化文件刷新：重新加载 flow 元数据并重建文件行。
+ * @param {object|null} item 录制项
+ * @returns {Promise<void>}
+ */
 async function refreshPersistedReferenceFiles(item) {
   if (!item?.recordingId || !item.flowFile) return;
   try {
@@ -129,6 +156,12 @@ async function refreshPersistedReferenceFiles(item) {
   }
 }
 
+/**
+ * Reference 清单 → Flow 变量定义数组（persistReferenceVariables 的载荷；
+ * 也被合并管线复用）。secret 变量不带 defaultValue（值保持模板引用）。
+ * @param {Array<object>} references Reference 清单
+ * @returns {Array<object>} Flow 变量定义
+ */
 function referenceVariableDefinitions(references) {
   return references
     .filter((reference) => reference.kind === "variable")
@@ -150,6 +183,13 @@ function referenceVariableDefinitions(references) {
     }));
 }
 
+/**
+ * 回放前的 Reference 变量取值：确保已水合并抛出加载错误，
+ * 返回 name → 值 的映射供回放注入。
+ * @param {object} item 录制项
+ * @returns {Promise<Record<string, string>>} 变量名 → 当前值
+ * @throws {Error} 水合失败（referenceLoadError 非空）
+ */
 async function referenceVariablesForReplay(item) {
   await hydrateReferenceVariables(item);
   if (item.referenceLoadError)
@@ -164,8 +204,12 @@ async function referenceVariablesForReplay(item) {
 window.referenceVariablesForReplay = referenceVariablesForReplay;
 
 /**
- * 回放闸门拒绝（6.5）：一次性列出全部违规（对象 label + 规则 + 原因）。
- * bridge 的回放/接管 catch 里解析 REFERENCE_VALIDATION 前缀错误后调用。
+ * 回放闸门拒绝（6.5）：一次性列出全部违规（对象 label + 规则 + 原因），
+ * 切到 Reference 页签重渲染。bridge（现 run-controller）的回放/接管 catch 里
+ * 解析 REFERENCE_VALIDATION 前缀错误后调用。
+ * @param {object|null} item 录制项
+ * @param {Array<{label?: string, name?: string, reason: string}>} issues 违规清单
+ * @returns {void}
  */
 window.showReferenceGateIssues = function showReferenceGateIssues(item, issues) {
   if (!item) return;
@@ -183,7 +227,11 @@ window.showReferenceGateIssues = function showReferenceGateIssues(item, issues) 
   renderSummaryWorkspace();
 };
 
-/** 解析主进程闸门结构化错误（REFERENCE_VALIDATION:<json>）；非该类错误返回 null */
+/**
+ * 解析主进程闸门结构化错误（REFERENCE_VALIDATION:<json>）；非该类错误返回 null。
+ * @param {unknown} message 错误消息
+ * @returns {Array<object>|null} 违规清单；非闸门错误或解析失败为 null
+ */
 window.parseReferenceGateError = function parseReferenceGateError(message) {
   if (typeof message !== "string") return null;
   const marker = message.indexOf("REFERENCE_VALIDATION:");
@@ -196,6 +244,15 @@ window.parseReferenceGateError = function parseReferenceGateError(message) {
   }
 };
 
+/**
+ * Reference 变量与附件的原子保存（经 host.flow.updateVariables，version+1、
+ * .bak）。附件与元数据同一次保存；无录制 id / flowFile 时返回 undefined
+ * （界面草稿没有可落盘的目标）。
+ * @param {object} item 录制项
+ * @param {Array<object>} references Reference 清单
+ * @param {Array<object>} [attachments] 上传的附件（随本次保存写入）
+ * @returns {Promise<object|undefined>} 落盘后的变量表；无可落盘目标为 undefined
+ */
 async function persistReferenceVariables(item, references, attachments) {
   if (!item.recordingId || !item.flowFile)
     return undefined;

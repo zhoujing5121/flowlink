@@ -48,7 +48,12 @@
   // 先加载方持有后加载方的命名空间根（design D5 补充）：panel 在本模块之后加载，
   // 行刷新里的抽屉重建经它在调用期取用。
   const instructionModules = UI.panels.instruction = UI.panels.instruction || {};
-/** 落盘成功后原地刷新行文本（不整页重渲染，避免打断正在进行的输入）。 */
+/**
+ * 落盘成功后原地刷新行文本（不整页重渲染，避免打断正在进行的输入）。
+ * 仅当前聚焦项且停留在 Instruction 页签时生效。
+ * @param {object} item 录制项
+ * @returns {void}
+ */
 function updateInstructionRowTexts(item) {
   if (currentAssistantItem() !== item || item.resultTab !== "Instruction") return;
   const panel = byId("summaryResultPanel");
@@ -72,7 +77,13 @@ function updateInstructionRowTexts(item) {
   });
 }
 
-/** 落盘失败后：恢复受影响行的文本与抽屉输入框，并显示行内错误。 */
+/**
+ * 落盘失败后：恢复受影响行的文本与抽屉输入框，并显示行内错误。
+ * @param {object} item 录制项
+ * @param {object} state 待落盘状态（fields 定位受影响行）
+ * @param {string} message 失败原因（拼进行内错误文案）
+ * @returns {void}
+ */
 function restoreInstructionRows(item, state, message) {
   if (currentAssistantItem() !== item || item.resultTab !== "Instruction") return;
   const panel = byId("summaryResultPanel");
@@ -100,6 +111,12 @@ function restoreInstructionRows(item, state, message) {
   }
 }
 
+/**
+ * 行内错误显示（.instruction-step-error 盒）；行内无错误盒时静默。
+ * @param {Element|null} row 步骤行
+ * @param {string} message 错误文案
+ * @returns {void}
+ */
 function showInstructionRowError(row, message) {
   const error = row?.querySelector(".instruction-step-error");
   if (!error) return;
@@ -107,7 +124,12 @@ function showInstructionRowError(row, message) {
   error.textContent = message;
 }
 
-/** 输入事件入口：把输入框的值写入步骤对象并安排防抖落盘。 */
+/**
+ * 输入事件入口：把输入框的值写入步骤对象并安排防抖落盘。可编辑性守卫
+ * （instructionEditable）不过时忽略；写入前清掉该行的旧错误。
+ * @param {HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement} input 触发事件的输入控件
+ * @returns {void}
+ */
 function applyInstructionFieldEdit(input) {
   const row = input.closest(".instruction-step");
   const item = currentAssistantItem();
@@ -131,6 +153,12 @@ function applyInstructionFieldEdit(input) {
   scheduleInstructionPersist(item);
 }
 
+/**
+ * 读行内某字段的当前值：checkbox 读勾选态（modifiers 读选中值数组），其余读 value。
+ * @param {Element} row 步骤行
+ * @param {string} field 字段名（data-step-field）
+ * @returns {string|boolean|string[]} 字段当前值；控件缺失为空串
+ */
 function instructionInputValue(row, field) {
   const first = row.querySelector(`[data-step-field="${field}"]`);
   if (!first) return "";
@@ -144,11 +172,26 @@ function instructionInputValue(row, field) {
   return first.value;
 }
 
-/** 字段 → 步骤对象的写入规则。UI 只做基本类型约束；跨字段契约由 flow:updateSteps 的 parseFlow 校验兜底。 */
+/**
+ * 字段 → 步骤对象的写入规则。UI 只做基本类型约束；跨字段契约由
+ * flow:updateSteps 的 parseFlow 校验兜底。空值字段按"缺省 = 删除属性"处理
+ * （Zod strip 语义，不落 undefined）。
+ * @param {object} step 目标步骤对象（原地写入）
+ * @param {string} field 字段名
+ * @param {Element} row 步骤行（跨字段读取用）
+ * @param {object} item 录制项（targetRef 需要展平步骤）
+ * @returns {void}
+ */
 function applyInstructionFieldValue(step, field, row, item) {
   const raw = instructionInputValue(row, field);
   const text = typeof raw === "string" ? raw : String(raw ?? "");
   const trimmed = text.trim();
+  /**
+   * 宽松取整：非数值输入回退 fallback（UI 不因手滑打断输入）。
+   * @param {string} value 输入文本
+   * @param {number} fallback 非数值时的兜底值
+   * @returns {number} 取整后的数
+   */
   const intOr = (value, fallback) => {
     const n = Math.round(Number(value));
     return Number.isFinite(n) ? n : fallback;
@@ -334,7 +377,13 @@ function applyInstructionFieldValue(step, field, row, item) {
   }
 }
 
-/** 断言三元组（类型 + 期望值 + 包含文本）→ step.assertion；缺必需值时保持原值不动。 */
+/**
+ * 断言三元组（类型 + 期望值 + 包含文本）→ step.assertion；缺必需值时保持
+ * 原值不动（等用户补齐后再落盘）。
+ * @param {object} step 目标步骤对象（原地写入）
+ * @param {Element} row 步骤行（读断言输入）
+ * @returns {void}
+ */
 function rebuildStepAssertion(step, row) {
   const kind = String(instructionInputValue(row, "assertionKind") ?? "");
   if (!kind) {
@@ -363,7 +412,13 @@ function rebuildStepAssertion(step, row) {
   }
 }
 
-/** 期望结果（类型 + 参数）→ step.expect；元素类期望复用步骤自身的元素证据。 */
+/**
+ * 期望结果（类型 + 参数）→ step.expect；元素类期望复用步骤自身的元素证据
+ * （target 克隆自 step.target 或既有 expect.target）。
+ * @param {object} step 目标步骤对象（原地写入）
+ * @param {Element} row 步骤行（读期望输入）
+ * @returns {void}
+ */
 function rebuildStepExpect(step, row) {
   const kind = String(instructionInputValue(row, "expectKind") ?? "");
   if (!kind) {
@@ -397,6 +452,13 @@ function rebuildStepExpect(step, row) {
       step.expect = { kind, target: structuredClone(target) };
   }
 }
+/**
+ * 执行方式切换（automated ↔ manual，立即落盘）：wait/assert/condition 有
+ * 各自的执行语义、不允许手动标记。失败还原步骤树并提示。
+ * @param {object} item 录制项
+ * @param {string|number} flatIndex 行的扁平下标
+ * @returns {Promise<void>}
+ */
 async function toggleInstructionExecution(item, flatIndex) {
   // 先落盘防抖中的编辑：flush 成功会以服务端返回的 steps 替换引用，
   // 步骤查找必须在 flush 之后做。
@@ -423,7 +485,14 @@ async function toggleInstructionExecution(item, flatIndex) {
   }
 }
 
-/** 组内上移/下移：condition 始终保持组尾（schema 契约）。失败还原并提示。 */
+/**
+ * 组内上移/下移：在直接父列表内换位（嵌套任意层级；condition 始终保持组尾，
+ * 与其相邻也不能换）。失败还原并提示。
+ * @param {object} item 录制项
+ * @param {string|number} flatIndex 行的扁平下标
+ * @param {number} delta -1 上移 / +1 下移
+ * @returns {Promise<void>}
+ */
 async function moveInstructionStep(item, flatIndex, delta) {
   const found = instructionStepEntry(item, flatIndex);
   if (!found) return;
@@ -469,7 +538,11 @@ async function moveInstructionStep(item, flatIndex, delta) {
  * 指向被删步骤的 condition true/false 引用改为缺省（顺序继续，与
  * deleteProcessGroup 同款清理）；
  * 唯一组的最后一步不允许删（契约要求 Flow 至少保留一个组），保存失败用
- * 快照回滚并提示。 */
+ * 快照回滚并提示。
+ * @param {object} item 录制项
+ * @param {string|number} flatIndex 行的扁平下标
+ * @returns {Promise<void>}
+ */
 async function deleteInstructionStep(item, flatIndex) {
   // flush 成功会以服务端返回的 steps 替换引用，之后的查找都必须在 flush 之后做。
   await flushInstructionEdits(item);

@@ -5,7 +5,7 @@
  *  * 汇总 localStorage 持久化偏好与 metricDrafts 草稿；bindMetricPreferences 接线
  *  * 输入与同意勾选（workspace/layout 在加载期经命名空间调用一次）。
  *  * 不负责：指标计算（由主进程/回放侧产出）。
- *  * 主要使用方：app.js（Metric 页签注册，过渡期别名）、workspace/layout.js。
+ *  * 主要使用方：boot.js（Metric 页签注册）、workspace/layout.js。
  * @requires core.namespace, core.dom, core.state
  */
 
@@ -17,6 +17,12 @@
   // 目录级命名空间由本模块创建。
   UI.panels = UI.panels || {};
   UI.panels.metric = UI.panels.metric || {};
+/**
+ * 渲染 Metric 页签：按 metricChoices 的分组渲染偏好复选组，
+ * 状态行回显当前草稿的提示信息。
+ * @param {Element} panel Metric 页签分区容器
+ * @returns {void}
+ */
 function fillMetricPanel(panel) {
   const state = metricPreference();
   panel.querySelector("[data-metric-groups]").replaceChildren(
@@ -60,6 +66,11 @@ const metricChoices = [
   ],
 ];
 const metricDrafts = new Map();
+/**
+ * 取当前 Flow 的偏好草稿（localStorage 惰性读取 + 缓存）。saved 是落盘快照、
+ * selected 是编辑中的选择；保存成功后 saved 追平 selected。
+ * @returns {{saved: string[], selected: string[], message: string}} 偏好草稿
+ */
 function metricPreference() {
   // 同意状态按活动 Flow 隔离，并缓存在当前渲染器会话中；
   // 只有首次读取该 Flow 的偏好草稿时才访问 localStorage。
@@ -89,16 +100,29 @@ function metricPreference() {
   return metricDrafts.get(appState.activeFlowKey);
 }
 
+/**
+ * 绑定 Metric 偏好表单：勾选即时写草稿，提交时经 localStorage 持久化；
+ * 提交按钮只在与落盘快照有实际差异时可用（sync/changed 比对）。
+ * @returns {void}
+ */
 function bindMetricPreferences() {
   const form = byId("metricConsent");
   if (!form) return;
   const state = metricPreference(),
+    /**
+     * 草稿与落盘快照是否存在差异（决定提交按钮可用性）。
+     * @returns {boolean} 有差异为 true
+     */
     changed = () =>
       metricChoices
         .flatMap((group) => group[1])
         .some(
           ([id]) => state.selected.includes(id) !== state.saved.includes(id),
         );
+  /**
+   * 按差异刷新提交按钮可用态（勾选变化与保存成功后都走这里）。
+   * @returns {void}
+   */
   const sync = () => {
     byId("metricSubmit").disabled = !changed();
   };
