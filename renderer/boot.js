@@ -28,7 +28,7 @@
   const { fillMetricPanel } = UI.require(UI.panels.metric, "metricPanel", ["fillMetricPanel"]);
   const { resetTestExecutionStatus } = UI.require(UI.panels.test, "testPanel", ["resetTestExecutionStatus"]);
   const { fillRecordPanel } = UI.require(UI.panels.record, "recordPanel", ["fillRecordPanel"]);
-  const F = host.ipc.preloadApi();
+  const preload = host.ipc.preloadApi();
 
   // ---- 结果页签注册（各填充函数已迁出至 panels/<页签>/，注册是入口的职责）----
   UI.workspace.tabs.register({ id: "Process", fill: fillProcessPanel });
@@ -41,7 +41,7 @@
 
   // ---- 启动：任务列表初始渲染 + Process Landscape 填充 Service Level 级联 ----
   taskList.render();
-  void F.processLandscape.load()
+  void preload.processLandscape.load()
     .then((tree) => {
       serviceLevels.setProcessLandscape(tree);
       byId("profileSave").disabled = false;
@@ -53,7 +53,7 @@
 
   /** REFINED 单线演进：pending 暂存通知（主进程 flow:stagePending 成功后广播）。
    * AI 面板据此重新检测 pending 并显示 Confirm / Discard 快捷块。 */
-  F.on("ai:pending", (event) => {
+  preload.on("ai:pending", (event) => {
     if (!event || typeof event !== "object") return;
     const taskCode = event.taskCode || appState.activeFlowKey;
     const state = recordingSession(taskCode);

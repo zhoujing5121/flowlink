@@ -28,7 +28,7 @@
   const taskModules = UI.require(UI, "tasks");
   const recordingModules = UI.recording || (UI.recording = {});
 
-  let trigger = null;
+  let drawerOpener = null;
   let initialName = "";
   let savedScroll = 0;
   let profileSaveInFlight = false
@@ -236,7 +236,7 @@
     // 显示模态框前先确定 Profile，并记录打开它的控件及页面滚动位置。
     // 新建 Flow 时只清理已经失去归属的临时录制状态，已创建 Flow 的会话互不影响。
     appState.currentFlow = code ? appState.flowData.find((f) => f.code === code) : null;
-    trigger = source;
+    drawerOpener = source;
     savedScroll = window.scrollY;
     byId("drawerTitle").textContent = (code || nextTaskflowCode()).replace(
       "TASKFLOW",
@@ -307,7 +307,7 @@
     byId("drawer").close();
     document.body.style.overflow = "";
     window.scrollTo({ top: savedScroll, behavior: "instant" });
-    trigger?.focus({ preventScroll: true });
+    drawerOpener?.focus({ preventScroll: true });
   }
 
   /**

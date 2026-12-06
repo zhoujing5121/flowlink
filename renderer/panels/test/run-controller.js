@@ -4,7 +4,7 @@
  *
  * 职责边界：runFlowlinkTest / stopFlowlinkTest / aiContinueFlowlinkTest /
  * runAiAssistedTest / aiRepairFlowAfterTakeover 是 Test 的五个入口（原经 window
- * 全局暴露，现为本模块公共 API）；F.on('playback:*') 把流式结果应用到运行中的
+ * 全局暴露，现为本模块公共 API）；preload.on('playback:*') 把流式结果应用到运行中的
  * 录制项（stepId 精确对齐、assisted 循环中段不收尾、Skipped 仅来自引擎 skip 事件）。
  * 修复回跑按录制来源分线：REFINED 直接 version+1 落盘（历史快照兜底），原始
  * Record 另存 REPAIRED- 全新录制。
@@ -21,7 +21,7 @@
 (function (UI) {
   const { byId } = UI.require(UI.core, "dom", ["byId"]);
   const { appState, recordingSession } = UI.require(UI.core, "state", ["appState", "recordingSession"]);
-  const F = UI.host.ipc.preloadApi();
+  const preload = UI.host.ipc.preloadApi();
   const { renderSummaryWorkspace } = UI.require(UI.workspace, "layout", ["renderSummaryWorkspace"]);
   const { flattenFlowSteps } = UI.require(UI.panels.process, "graph", ["flattenFlowSteps"]);
   const { rebuildItemTestFlow, hydrateProcessFlow } = UI.require(UI.panels.process, "model", [
@@ -117,7 +117,7 @@
     state.playbackInFlight = true
     const code = appState.currentFlow?.code || appState.activeFlowKey
     try {
-      const flow = await F.flow.load(item.flowFile)
+      const flow = await preload.flow.load(item.flowFile)
       const flat = flattenFlowSteps(flow?.steps || [])
       item.testFlowSteps = flat.steps
       item.testFlowIndexById = flat.indexById
@@ -128,7 +128,7 @@
       item.resultTab = 'Test'
       renderSummaryWorkspace()
       const variables = await window.referenceVariablesForReplay(item)
-      await F.playback.run({ taskCode: code, recordingId: item.recordingId, variables })
+      await preload.playback.run({ taskCode: code, recordingId: item.recordingId, variables })
     } catch (err) {
       item.testRunning = false
       state.playbackInFlight = false
@@ -159,7 +159,7 @@
     const inAssistedLoop = !!(assistedLoop && assistedLoop.item === item)
     if (inAssistedLoop) assistedLoop.stopRequested = true
     try {
-      await F.playback.stop()
+      await preload.playback.stop()
     } catch (err) {
       console.error('[bridge] 停止测试失败：', err)
     }
@@ -190,7 +190,7 @@
       renderSummaryWorkspace()
       const variables = await window.referenceVariablesForReplay(item)
       const failureSummary = results[fromStepIndex]?.error?.message || ''
-      await F.playback.aiContinue({
+      await preload.playback.aiContinue({
         taskCode: code,
         recordingId: item.recordingId,
         fromStepIndex,
@@ -262,7 +262,7 @@
     }
     let aiAssistedAny = false
     try {
-      const flow = await F.flow.load(item.flowFile)
+      const flow = await preload.flow.load(item.flowFile)
       const flat = flattenFlowSteps(flow?.steps || [])
       item.testFlowSteps = flat.steps
       item.testFlowIndexById = flat.indexById
@@ -336,7 +336,7 @@
       const runPhase = async (resumeFrom) => {
         const runOpts = { taskCode: code, recordingId: item.recordingId, variables }
         if (resumeFrom > 0) runOpts.resumeFromStepIndex = resumeFrom
-        const result = await F.playback.run(runOpts)
+        const result = await preload.playback.run(runOpts)
         mergeRunResult(result)
         renderSummaryWorkspace()
         return result
@@ -350,7 +350,7 @@
        */
       const takeoverPhase = async (fromStepIndex, mode, failureSummary) => {
         const done = waitAiDone()
-        await F.playback.aiContinue({
+        await preload.playback.aiContinue({
           taskCode: code,
           recordingId: item.recordingId,
           fromStepIndex,
@@ -480,7 +480,7 @@
       aiRoot.aiPane.appendAIMessage(item, 'assistant', 'Updating the flow from the AI takeover result…')
     renderSummaryWorkspace()
     try {
-      const repair = await F.pi.repairFlow({
+      const repair = await preload.pi.repairFlow({
         taskCode: code,
         recordingId: item.recordingId,
         takeover: {
@@ -500,7 +500,7 @@
       //   历史快照兜底回滚（主进程 flow:directUpdate）。
       // - 目标为原始 Record：维持现状，REPAIRED- 另存为全新录制。
       if (item.summary) {
-        const updated = await F.flow.directUpdate({
+        const updated = await preload.flow.directUpdate({
           taskCode: code,
           recordingId: item.recordingId,
           flow: repair.flow,
@@ -546,7 +546,7 @@
       const names = new Set(state.items.map((entry) => entry.name))
       let name = base
       for (let suffix = 2; names.has(name); suffix++) name = `${base} (${suffix})`
-      const recording = await F.recording.persistMerged({
+      const recording = await preload.recording.persistMerged({
         taskCode: code,
         flow: repair.flow,
         name,
@@ -621,7 +621,7 @@
   // 旧「recording:captureFrame」帧消费已删除：主进程不再有周期性截屏，
   // 录制画面由 rrweb 事件流落盘后在 Record 标签页回放。
 
-  F.on('playback:step', (r) => {
+  preload.on('playback:step', (r) => {
     // 将每条流式结果应用到正在运行的测试项：优先按 stepId 精确对齐
     // （分支跳过后执行顺序与展示顺序不一致，顺序启发式会错位），
     // 找不到时回退到顺序启发式（兼容未带 id 的旧数据/演示数据）。
@@ -680,7 +680,7 @@
     if (item.resultTab === 'Test' || item.resultTab === 'Process') renderSummaryWorkspace()
   })
 
-  F.on('playback:userOperation', ({ token, stepId, prompt }) => {
+  preload.on('playback:userOperation', ({ token, stepId, prompt }) => {
     const host = byId('playbackUserOperation')
     const label = byId('playbackUserOperationPrompt')
     const button = byId('playbackUserOperationContinue')
@@ -692,7 +692,7 @@
     button.onclick = async () => {
       button.disabled = true
       try {
-        const resumed = await F.playback.continueUserOperation(token)
+        const resumed = await preload.playback.continueUserOperation(token)
         if (!resumed) throw new Error('This user-operation wait is no longer active.')
         host.hidden = true
         delete host.dataset.token
@@ -705,7 +705,7 @@
   })
 
   /** 回放完成 */
-  F.on('playback:done', (result) => {
+  preload.on('playback:done', (result) => {
     // 最终结果是所有步骤状态的权威来源；先将界面状态与最终结果对齐，
     // 再清除运行标记。事件只允许落回发起运行的录制项（归属域校验）。
     console.log('[bridge] 回放完成：', result.ok ? '成功' : '失败', result.metrics)
@@ -749,7 +749,7 @@
   })
 
   /** AI 接管进度：单步完成（带 AI 徽标）或单步失败 */
-  F.on('playback:aiStep', (event) => {
+  preload.on('playback:aiStep', (event) => {
     const state = recordingSession()
     const item =
       state.items.find((entry) => entry.recordingId === event.recordingId) ||
@@ -822,7 +822,7 @@
   })
 
   /** AI 接管结束：清运行标记并把总结写入聊天 */
-  F.on('playback:aiDone', (event) => {
+  preload.on('playback:aiDone', (event) => {
     console.log('[bridge] AI 接管结束：', event.ok ? '完成' : '中止', event.summary)
     const state = recordingSession()
     const item =
@@ -887,7 +887,7 @@
   })
 
   /** 回放错误 */
-  F.on('playback:error', ({ message }) => {
+  preload.on('playback:error', ({ message }) => {
     console.error('[bridge] 回放错误：', message)
     byId('playbackUserOperation')?.setAttribute('hidden', '')
     const item = playbackScopedItem()
