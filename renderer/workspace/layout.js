@@ -9,8 +9,6 @@
  * 循环依赖：recording/ 在本模块之后加载，mountBrowserSurface、bindRecordingList、resetTestBrowser
  * resetTestBrowser 经 UI.recording 命名空间在调用期解析。panels/process 的 panel 在本模块
  * 之后加载，renderSummaryWorkspace 经 UI.panels.process 命名空间在调用期调用其 bindProcessMap。
- * 过渡期：Instruction / Reference / Metric / Test / Record 页签面板与 AI 面板仍在 app.js，
- * 经 legacy-global 标记引用。
  * 主要使用方：tasks/、recording/、panels/*、ai/。
  * @requires core.namespace, core.dom, core.events, core.state, panels.instruction.instructionPersist, panels.metric.metricPanel, panels.process, panels.process.model, panels.process.panel, panels.record.recordPanel, panels.reference.referencePanel, sharedUi.stepEditor, workspace.tabs
  */
@@ -34,6 +32,13 @@
   // 使用原生指针和键盘调整尺寸，不额外添加布局标签或图标。
   let workspaceResizeObserver;
 
+  /**
+   * 切换抽屉的 Profile / Design 页签。录制过程中不允许离开 Design（录制的布局
+   * 副本与原生视图状态绑定在 Design 排列上）；同时切换控件和工作区，
+   * 确保两者的无障碍状态一致。
+   * @param {string} view "Profile" 或 "Design"
+   * @returns {void}
+   */
   function showDrawerTab(view) {
     // 录制过程中不允许离开 Design；同时切换控件和工作区，确保两者的无障碍状态一致。
     const state = recordingSession();
@@ -55,6 +60,13 @@
     else UI.ai.aiPane.renderAIPanel();
   }
 
+  /**
+   * 保证当前任务的录制布局副本在 #designPanel 里且是唯一活动副本。每个 Flow
+   * 独立一份副本（dataset.flow 标记）；非活动副本的元素 id 全部加后缀改名、
+   * 活动副本恢复原始 id——byId() 的工作区优先查找规则依赖这一点，
+   * 否则多个副本的同名 id 互相遮蔽。
+   * @returns {HTMLElement} 当前任务的布局根元素
+   */
   function ensureRecordingLayout() {
     // 布局副本沿用模板中的 ID。先重命名非活动副本的 ID，再恢复当前副本的原始 ID，
     // 以维持 byId() 的查找规则。
@@ -91,6 +103,12 @@
     return state.workspaceElement;
   }
 
+  /**
+   * 浏览视图排列：浏览器占据主区、结果面板折叠，AI 面板挂在浏览器侧。
+   * 分析和实时浏览是同一布局的两种排列方式：移动或隐藏现有浏览器/结果节点，
+   * 而不是重建浏览器，以保留各标签页的页面和捕获状态。
+   * @returns {void}
+   */
   function renderRecordingWorkspace() {
     // 分析和实时浏览是同一布局的两种排列方式。移动或隐藏现有浏览器/结果节点，
     // 而不是重建浏览器，以保留各标签页的页面和捕获状态。
@@ -128,6 +146,13 @@
     events.emit("workspace:rendered");
   }
 
+  /**
+   * 分析视图排列：结果页签区占据主区（Test 页签时浏览器换位到 Test 外壳），
+   * 按页签注册表分发填充，并接好页签切换（含键盘导航与进入 Test 自动回放）。
+   * 跨模块的页签内容绑定（Instruction 冲刷、Reference/Metric/Record 接线）
+   * 都在这里统一调用。
+   * @returns {void}
+   */
   function renderSummaryWorkspace() {
     // 结果标签页共用一个工作区，并在 Test 与其他标签页之间移动浏览器。
     // Test 浏览器按录制项标记重置，避免每次渲染都重复执行异步初始化。
@@ -225,7 +250,13 @@
     panelsRoot.metric.metricPanel.bindMetricPreferences();
     panelsRoot.record.recordPanel.bindScreenshotZoom();
     const tabButtons = tabs.querySelectorAll("[data-summary-tab]");
-    // 进入 Test 后自动执行：等浏览器重置完成，且仅在没有进行中的回放时发起一次。
+    /**
+     * 进入 Test 后自动执行：等浏览器重置完成，且仅在没有进行中的回放时发起一次。
+     * 浏览器重置是异步的，等待期间用户可能已切换任务或离开 Test 页签——
+     * 发起前必须重验会话与页签状态，否则会把旧录制 id 配上新任务的 code。
+     * @param {object} target 即将进入 Test 的录制项
+     * @returns {void}
+     */
     const autoRunTest = (target) => {
       if (!target.recordingId || !panelsRoot.test?.runController?.runFlowlinkTest)
         return;
@@ -275,10 +306,20 @@
     events.emit("workspace:rendered");
   }
 
+  /**
+   * AI 浮动开关的标记。开关在浏览器视图与分析视图之间搬移（全局单例），
+   * 标记里写死 id="aiToggle" 以便 byId 查找与事件绑定。
+   * @returns {string} 开关按钮的 HTML
+   */
   function aiDockMarkup() {
     return `<button class="ai-dock" id="aiToggle" aria-label="AI" aria-expanded="${!!recordingSession().aiOpen}" aria-controls="recordingAssistant">Ai<small aria-hidden="true">✦</small></button>`;
   }
 
+  /**
+   * 给当前布局里的 aiToggle 挂点击处理（开合 AI 面板）。dock 在两种排列间搬移，
+   * 每次 syncFloatingAIDock 都要重新绑定。
+   * @returns {void}
+   */
   function bindAIDock() {
     const toggle = byId("aiToggle");
     if (toggle)
@@ -290,6 +331,14 @@
       };
   }
 
+  /**
+   * 把 AI 浮动开关落位到 target 容器（浏览器视图或 Test 外壳 / 结果区）。
+   * dock 是全局单例：先清掉散落在其他容器里的副本，再把唯一实例搬进 target；
+   * target 为空时整体移除。搬移时要处理布局副本 id 后缀化留下的改名标记
+   * （见函数体内的注释），否则 byId("aiToggle") 永久失效。
+   * @param {Element|null} target 开关的宿主容器；null 表示移除开关
+   * @returns {void}
+   */
   function syncFloatingAIDock(target) {
     const existing = document.querySelector(".ai-dock");
     document.querySelectorAll(".ai-dock").forEach((dock) => {
@@ -320,11 +369,22 @@
     bindAIDock();
   }
 
+  /**
+   * 素材列表栏的宽度限幅：下限固定 298px，上限给 AI 面板至少留 320px。
+   * @param {Element} layout 当前录制布局根
+   * @returns {{min: number, max: number}} 宽度范围（px）
+   */
   function workspaceWidthBounds(layout) {
     const total = layout.getBoundingClientRect().width;
     return { min: 298, max: Math.max(298, total - 16 - 320) };
   }
 
+  /**
+   * 设置素材列表宽度并同步分隔条的无障碍值；限幅后写入会话状态
+   * （state.listWidth），切换视图后能恢复用户调整。
+   * @param {number} value 目标宽度（px）
+   * @returns {void}
+   */
   function setWorkspaceWidth(value) {
     const layout = byId("designPanel").querySelector(
         ".recording-layout:not([hidden])",
@@ -340,9 +400,12 @@
     separator.setAttribute("aria-valuenow", String(Math.round(width)));
   }
 
+  /**
+   * 绑定分栏分隔条的指针与键盘调整。工作区 DOM 在两种排列间移动，每次渲染后
+   * 都要重新绑定；ResizeObserver 让分隔条当前值与无障碍范围始终跟随可用空间。
+   * @returns {void}
+   */
   function bindWorkspaceResize() {
-    // 工作区 DOM 移动后重新绑定，并通过 ResizeObserver 使分隔条当前值和无障碍范围
-    // 始终符合可用空间。
     workspaceResizeObserver?.disconnect();
     const layout = byId("designPanel").querySelector(
         ".recording-layout:not([hidden])",
@@ -351,6 +414,10 @@
     if (!layout || !separator) return;
     const state = recordingSession();
     if (state.listWidth) setWorkspaceWidth(state.listWidth);
+    /**
+     * 布局尺寸变化时的重算入口：把列表当前宽度经限幅写回。
+     * @returns {void}
+     */
     const refresh = () => {
       if (getComputedStyle(separator).display === "none") return;
       const width =
@@ -371,6 +438,11 @@
       if (separator.hasPointerCapture(e.pointerId))
         setWorkspaceWidth(e.clientX - layout.getBoundingClientRect().left);
     };
+    /**
+     * 拖拽/键盘调整结束的统一出口：释放指针捕获并摘除 resizing 状态类。
+     * @param {PointerEvent} e 结束事件
+     * @returns {void}
+     */
     const finish = (e) => {
       if (separator.hasPointerCapture(e.pointerId))
         separator.releasePointerCapture(e.pointerId);
@@ -394,6 +466,11 @@
     };
   }
 
+  /**
+   * AI 助手面板的宽度限幅：随窗口宽度缩放，窄窗口给工作区留足空间，
+   * 宽窗口上限 640px 且保证工作区至少 700px。
+   * @returns {{min: number, max: number}} 宽度范围（px）
+   */
   function assistantWidthBounds() {
     return {
       min: Math.min(260, Math.max(180, innerWidth * 0.35)),
@@ -401,6 +478,12 @@
     };
   }
 
+  /**
+   * 设置 AI 助手面板宽度并同步分隔条的无障碍值；限幅后写入会话状态
+   * （state.aiWidth），切换视图后能恢复用户调整。
+   * @param {number} value 目标宽度（px）
+   * @returns {void}
+   */
   function setAssistantWidth(value) {
     const bounds = assistantWidthBounds(),
       width = Math.max(bounds.min, Math.min(bounds.max, value));
@@ -412,9 +495,13 @@
     separator.setAttribute("aria-valuenow", String(Math.round(width)));
   }
 
+  /**
+   * 绑定 AI 助手面板分隔条的指针与键盘调整。助手面板宽度按录制会话保存，
+   * 切换视图时不会丢失用户调整；指针和键盘输入共用同一限幅规则。
+   * @returns {void}
+   */
   function bindAssistantResize() {
-    // 助手面板宽度按录制会话保存，切换视图时不会丢失用户调整；
-    // 指针和键盘输入共用同一限幅规则。默认宽度为 Material 列表宽度的 1.7 倍。
+    // 默认宽度为 Material 列表宽度的 1.7 倍。
     const separator = byId("assistantResize");
     const session = recordingSession();
     if (!session.aiWidth) {
@@ -441,6 +528,11 @@
           byId("recordingAssistant").getBoundingClientRect().right - e.clientX,
         );
     };
+    /**
+     * 拖拽/键盘调整结束的统一出口：释放指针捕获并摘除 resizing 状态类。
+     * @param {PointerEvent} e 结束事件
+     * @returns {void}
+     */
     const finish = (e) => {
       if (separator.hasPointerCapture(e.pointerId))
         separator.releasePointerCapture(e.pointerId);

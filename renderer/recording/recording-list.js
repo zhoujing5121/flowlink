@@ -4,7 +4,6 @@
  * 职责边界：只管左侧素材列表及其对话框。合并 Flow 时优先读取各录制已持久化的 Flow
  * （经 UI.host.flow / recording）；Refine 表单与 AI 生成属于 ai/，列表只负责转接。
  * 循环依赖：Import → 开始录制属于 recordingControls（在本模块之后加载），经命名空间在调用期解析。
- * 过渡期：Reference / AI 面板仍在 app.js，经 legacy-global 标记引用。
  * 主要使用方：workspace/layout.js、tasks/profile-drawer.js（loadTaskDetails）。
  * @requires core.namespace, core.dom, core.state, host, panels.process.model, recording, recording.browserToolbar, sharedUi.dialogs, workspace.layout
  */
@@ -26,6 +25,12 @@
     "rebuildItemTestFlow",
   ]);
 
+  /**
+   * Refine 选择判定：需要至少一个已分析的录制，且不能混入未分析的录制
+   * （与勾选处理同一判定，避免两处规则漂移）。
+   * @param {object} state 录制会话状态
+   * @returns {{chosen: object[], ready: boolean, hasUnanalyzed: boolean}} 选中集合与就绪判定
+   */
   function refineSelection(state) {
     // Refine 需要至少一个已分析的录制，且不能混入未分析的录制（与点击处理同一判定）。
     const chosen = state.items.filter((item) => item.checked && item.analyzed);
@@ -33,6 +38,13 @@
     return { chosen, ready: chosen.length > 0 && !hasUnanalyzed, hasUnanalyzed };
   }
 
+  /**
+   * 合并后的 Flow 为每段源录制分配互不重叠的页面索引区间；同时递归调整嵌套
+   * 分组，确保标签页引用（page.index 与 switchTab/closeTab 的 index）仍然一致。
+   * @param {Array<object>} steps 一段录制的 Flow 步骤
+   * @param {number} offset 该段的页面索引偏移量
+   * @returns {Array<object>} 偏移后的步骤克隆（不修改入参）
+   */
   function offsetFlowSteps(steps, offset) {
     // 合并后的 Flow 为每段源录制分配互不重叠的页面索引区间；
     // 同时递归调整嵌套分组，确保标签页引用仍然一致。
@@ -51,8 +63,18 @@
     });
   }
 
+  /**
+   * 步骤树里的最大页面索引（含嵌套分组），决定下一段录制的偏移起点。
+   * @param {Array<object>} steps Flow 步骤树
+   * @returns {number} 最大页面索引；没有带页面的步骤为 0
+   */
   function maxPageIndex(steps) {
     let max = 0;
+    /**
+     * 递归遍历，顺路更新外层的 max 闭包变量。
+     * @param {Array<object>} list 当前层级的步骤列表
+     * @returns {void}
+     */
     function visit(list) {
       for (const step of list) {
         if (step.page?.index !== undefined) max = Math.max(max, step.page.index);
@@ -68,6 +90,12 @@
     return max;
   }
 
+  /**
+   * 界面推导数据 → 最小可用 ElementRef（原型演示录制没有真实元素证据）。
+   * 只满足 schema 校验与展示，回放按 text 候选解析。
+   * @param {string} label 元素展示文本
+   * @returns {object} 合成的 ElementRef
+   */
   function minimalElementRef(label) {
     const text = String(label || "");
     return {
@@ -87,6 +115,14 @@
     };
   }
 
+  /**
+   * 界面步骤明细 → Flow 步骤（原型演示录制的回退推导；type 兼容中英文标签）。
+   * target 用 minimalElementRef 合成。
+   * @param {{type?: string, target?: string, value?: string, url?: string}} detail 步骤明细
+   * @param {string} stepId 新步骤 id
+   * @param {number} pageIndex 页面索引（0 时不带 page 字段）
+   * @returns {object} Flow 步骤对象
+   */
   function stepDetailToFlowStep(detail, stepId, pageIndex) {
     const base = {
       id: stepId,
@@ -114,6 +150,15 @@
     return { ...base, kind: "click", target: minimalElementRef(detail.target) };
   }
 
+  /**
+   * 合并选中录制为一个 Flow：优先使用每段录制对应的已持久化 Flow，仅对原型
+   * 演示录制回退到界面推导的数据（stepDetailToFlowStep）。页面索引偏移避免
+   * 不同录制的标签页编号冲突；变量按名称去重合并。没有任何步骤时
+   * 兜底一条导航步骤保证 Flow 合法。
+   * @param {Array<object>} chosen 参与合并的录制项
+   * @param {object} combined 界面合并项（id/name/url 取自它）
+   * @returns {Promise<object>} 合并后的 Flow（未落盘）
+   */
   async function buildMergedFlow(chosen, combined) {
     // 优先使用每段录制对应的已持久化 Flow；仅对原型演示录制回退到界面推导的数据。
     // 页面索引偏移用于避免不同录制的标签页编号冲突。
@@ -173,6 +218,10 @@
     };
   }
 
+  /**
+   * 同步全选框的三态（全选/全不选/半选 indeterminate）。
+   * @returns {void}
+   */
   function syncSelectAll() {
     const state = recordingSession(),
       all = byId("recordingAll");
@@ -183,6 +232,11 @@
     all.indeterminate = checked > 0 && checked < total;
   }
 
+  /**
+   * 绑定素材列表的事件并渲染：全选框、Import 菜单、Refine 按钮。
+   * 列表 DOM 在两种排列间移动，每次渲染后都要重新绑定。
+   * @returns {void}
+   */
   function bindRecordingList() {
     const state = recordingSession();
     renderRecordingItems();
@@ -202,6 +256,10 @@
       };
   }
 
+  /**
+   * 收起 Import 子菜单并复位主按钮的 aria-expanded；菜单不存在时静默返回。
+   * @returns {void}
+   */
   function closeImportMenu() {
     const menu = byId("recordingImportMenu");
     if (menu) {
@@ -210,6 +268,12 @@
     }
   }
 
+  /**
+   * Import 菜单动作分发："browser" 进录制准备，"goal" 打开 AI 面板并把输入框
+   * 切到目标描述占位。未知动作忽略。
+   * @param {string} action 菜单动作名
+   * @returns {void}
+   */
   function runImportAction(action) {
     closeImportMenu();
     const state = recordingSession();
@@ -228,6 +292,11 @@
     }
   }
 
+  /**
+   * 渲染录制项行并绑定列表级事件委托（勾选、打开、删除）。
+   * 行内控件经 data-* 钩子定位；删除按钮在录制中禁用。
+   * @returns {void}
+   */
   function renderRecordingItems() {
     const state = recordingSession();
     if (!byId("recordingItems")) return;
@@ -276,6 +345,11 @@
     updateSummaryState();
   }
 
+  /**
+   * 刷新 Refine 按钮的可用态：录制/准备中禁用，选中集合不满足
+   * refineSelection 的就绪条件也禁用。
+   * @returns {void}
+   */
   function updateSummaryState() {
     const state = recordingSession(),
       button = byId("summarizeRecordings");
@@ -284,6 +358,12 @@
     button.disabled = busy || !refineSelection(state).ready;
   }
 
+  /**
+   * Refine 按钮入口：守卫失败时打开 AI 面板给出可见原因（勾选快照
+   * state.aiRefineSources 是 refine 表单路径的唯一来源）；通过后打开
+   * AI 面板的欢迎选项菜单（merge/generate/optimize）。
+   * @returns {void}
+   */
   function summarizeRecordings() {
     const state = recordingSession();
     // 与 updateSummaryState 相同的守卫：守卫失败时给出可见提示而不是静默返回。
@@ -312,6 +392,13 @@
     byId("assistantInput")?.focus();
   }
 
+  /**
+   * 将选中的已分析录制合并为一个界面项，并在展示前保存合并后的 Flow
+   * （buildMergedFlow + host.recording.persistMerged）。保存失败时界面项
+   * 仍可查看，但 Test 标签页没有可回放的已保存录制。合并项插在最后一段
+   * 源录制之后并聚焦。
+   * @returns {Promise<void>}
+   */
   async function confirmRecordingSummary() {
     // 将选中的已分析录制合并为一个界面项，并在展示前保存合并后的 Flow。
     // 即使保存失败，该项仍可供界面查看，但 Test 标签页没有可回放的已保存录制。
@@ -395,6 +482,13 @@
     document.querySelector('[data-recording-open="' + combined.id + '"]').focus();
   }
 
+  /**
+   * 删除录制：捕获过程中禁止；文件级删除失败（IPC 报错）时中止并 alert，
+   * 不从列表移除（避免界面与磁盘状态分叉）。删除当前选中项时先选定相邻项
+   * 并推导后续视图/阶段，再重新渲染。
+   * @param {string} id 录制项 id
+   * @returns {Promise<void>}
+   */
   async function deleteRecording(id) {
     // 捕获过程中禁止删除。若删除的是当前选中项，先选定相邻项并推导后续视图/阶段，
     // 再重新渲染。
@@ -443,8 +537,9 @@
     else byId("prepareRecording").focus();
   }
 
-  // ---- 顶层事件绑定（模块加载时执行；入口收口时迁入 boot.js）----
-  // 绑定只在回调里引用其他符号，加载时不调用任何函数，因此可以先于 app.js 执行。
+  // ---- 顶层事件绑定（模块加载时执行）----
+  // 绑定只在回调里引用其他符号，加载时不调用任何函数；4.12 收口后仍留在本模块，
+  // 抽到 boot.js 会让触发控件与回调的对应关系跨文件分散。
 
   // Import 子菜单在点击页面其他位置或按 Escape 时关闭。
   document.addEventListener("click", (e) => {

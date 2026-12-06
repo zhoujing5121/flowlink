@@ -7,7 +7,6 @@
  * 不经确认与清理）。
  * 循环依赖：列表重绘 render 与弹层关闭 closePopup 属于 taskList（在本模块之后加载），
  * 录制启停与录制列表属于 recording/；都经命名空间在调用期解析。
- * 过渡期：AI 面板（renderAIPanel）仍在 app.js，经 legacy-global 标记引用。
  * 主要使用方：tasks/task-list.js（点击行 / 新建）、workspace、recording（关闭抽屉）。
  * @requires core.namespace, core.dom, core.format, core.state, host, panels.process.graph, sharedUi.dialogs, tasks, tasks.serviceLevels, workspace.layout
  */
@@ -34,8 +33,11 @@
   let savedScroll = 0;
   let profileSaveInFlight = false
 
-  // Profile 编辑内容在点击 Save 前都只是草稿；新 Flow 尚未持久化时先使用稳定生成的编号，
-  // 不要因此过早将它插入列表。
+  /**
+   * 新建 Flow 的预分配编号（现有最大序号 + 1）。Profile 编辑内容在点击 Save 前
+   * 都只是草稿；新 Flow 尚未持久化时先使用稳定生成的编号，不要因此过早将它插入列表。
+   * @returns {string} 形如 TASKFLOW-002 的任务编码
+   */
   function nextTaskflowCode() {
     return (
       "TASKFLOW-" +
@@ -48,7 +50,11 @@
     );
   }
 
-  /** 空任务骨架（新建时用） */
+  /**
+   * 空任务骨架（新建时用）。
+   * @param {string} code 任务编码
+   * @returns {object} 列表条目形状的任务对象（未持久化）
+   */
   function emptyTask(code) {
     return {
       code,
@@ -65,6 +71,13 @@
     }
   }
 
+  /**
+   * 保存 Profile（经 host.tasks.saveProfile）。串行处理保存，并在提交草稿前征求
+   * 确认；只有 TaskStore 接受保存后，草稿才会成为 flowData 中的正式条目。
+   * 保存失败时保留原草稿和抽屉，用户可修正后再次提交。成功后走 dismissDrawer
+   * 收尾（不经 closeDrawer 的确认与清理）。
+   * @returns {Promise<void>}
+   */
   async function saveProfile() {
     // 串行处理保存，并在提交草稿前征求确认。
     // 只有 TaskStore 接受保存后，草稿才会成为 flowData 中的正式条目。
@@ -127,6 +140,12 @@
     }
   }
 
+  /**
+   * 关闭抽屉（用户主动路径）：先经确认框征求同意（录制中改为停录确认），
+   * 未保存的新任务丢弃其临时录制与草稿；确认后隐藏原生浏览器视图、
+   * 解除矩形观察，再走 dismissDrawer 收尾。
+   * @returns {Promise<void>} 用户取消时不收尾，抽屉保持打开
+   */
   async function closeDrawer() {
     // 拆除抽屉观察器并恢复原始关闭流程前先隐藏原生视图，防止它继续覆盖界面。
     const session = recordingSession()
@@ -157,6 +176,12 @@
     await dismissDrawer()
   }
 
+  /**
+   * 渲染版本管理行（版本名输入 + Active/Deactive 状态下拉）。行由模板克隆，
+   * id 规则：首行无后缀（flowVersion/flowStatus），后续行加序号——
+   * 列表页与抽屉外的既有 id 引用只认首行。
+   * @returns {void}
+   */
   function renderVersionManagement() {
     const draft = profileDraft();
     byId("versionManagementRows").replaceChildren(
@@ -179,6 +204,13 @@
     );
   }
 
+  /**
+   * 落盘版本状态切换：写草稿；已持久化的任务同步 versions/enabled 并重绘列表，
+   * 未持久化的草稿不触碰列表。
+   * @param {number} index 版本在 draft.versions 中的下标
+   * @param {string} value 下拉新值（"Active" 或 "Deactive"）
+   * @returns {void}
+   */
   function commitVersionStatus(index, value) {
     const draft = profileDraft();
     draft.versions[index].enabled = value === "Active";
@@ -191,6 +223,15 @@
     }
   }
 
+  /**
+   * 打开抽屉：定位目标任务（null 为新建）、记录触发控件与滚动位置，从草稿恢复
+   * 表单，初始化录制工作区（见 initializeDrawerRecording），模态显示后异步
+   * 水合任务详情。新建时只清理已经失去归属的临时录制状态，已创建 Flow 的
+   * 会话互不影响。
+   * @param {string|null} code 任务编码；null 新建
+   * @param {Element} source 打开抽屉的控件（关闭后焦点还给它）
+   * @returns {void}
+   */
   function openDrawer(code, source) {
     // 显示模态框前先确定 Profile，并记录打开它的控件及页面滚动位置。
     // 新建 Flow 时只清理已经失去归属的临时录制状态，已创建 Flow 的会话互不影响。
@@ -239,6 +280,13 @@
     }
   }
 
+  /**
+   * 收起抽屉的收尾：保留草稿、关闭模态框并恢复原有焦点和滚动位置。
+   * 用户主动关闭走 closeDrawer（确认、清理未保存任务、隐藏原生浏览器之后才
+   * 调用本函数）；saveProfile 保存成功后直接调用本函数，不经那一步。
+   * 收尾时若录制仍在进行（程序化关闭路径）会先经确认并完成录制。
+   * @returns {Promise<void>} 录制确认被拒时不收尾
+   */
   async function dismissDrawer() {
     // 关闭抽屉的收尾：保留草稿、收起模态框并恢复原有焦点和滚动位置。
     // 用户主动关闭走 closeDrawer（确认、清理未保存任务、隐藏原生浏览器之后才调用本函数）；
@@ -262,6 +310,13 @@
     trigger?.focus({ preventScroll: true });
   }
 
+  /**
+   * 打开抽屉工作区时的录制会话初始化：activeFlowKey 指向目标任务（新建时取
+   * 预分配编号）并确保会话存在；浏览器复位到该流程起始 URL 的单一新页，
+   * 清除上一个 taskflow / 上一轮运行遗留的标签页与状态。
+   * @param {string|null} code 任务编码；null 新建
+   * @returns {void}
+   */
   function initializeDrawerRecording(code) {
     appState.activeFlowKey = code || nextTaskflowCode();
     recordingSession();
@@ -271,6 +326,15 @@
     showDrawerTab("Profile");
   }
 
+  /**
+   * 水合任务详情（录制列表 + 各录制的 Flow 步骤文本）：只加载一次
+   * （detailsLoaded 标记，opts.force 可重取），并发去重靠 detailsLoadPromise；
+   * 已有会话内的录制项（含实时编辑状态）按 recordingId 保留，不被列表覆盖。
+   * 单个录制的 Flow 加载失败只记日志，不阻断其余录制。
+   * @param {string} taskCode 任务编码
+   * @param {{force?: boolean}} [opts] force 为 true 时忽略已加载标记
+   * @returns {Promise<void>} 水合完成后 resolve（含单个录制失败的情况）
+   */
   async function loadTaskDetails(taskCode, opts = {}) {
     const state = recordingSession(taskCode)
     if (state.detailsLoaded && !opts.force) return
@@ -321,7 +385,7 @@
             return value ? `${kind} · ${String(value).replace(/^(?:https?:\/\/)/, '')}` : kind
           })
           // 步骤截图只保留真实存在的文件，不补空占位到步数；
-          // 无截图时 Record 页显示空态说明（app.js renderRecordingScreenshots）。
+          // 无截图时 Record 页显示空态说明（panels/record/record-panel.js）。
           item.media.screenshots = item.media.screenshots.slice(0, item.steps.length)
           item.testResults = item.testFlowSteps.map(() => ({ status: 'pending' }))
         } catch (err) {
@@ -339,8 +403,9 @@
     await state.detailsLoadPromise
   }
 
-  // ---- 顶层事件绑定（模块加载时执行；入口收口时迁入 boot.js）----
-  // 绑定只在回调里引用其他符号，加载时不调用任何函数，因此可以先于 app.js 执行。
+  // ---- 顶层事件绑定（模块加载时执行）----
+  // 绑定只在回调里引用其他符号，加载时不调用任何函数；4.12 收口后仍留在本模块，
+  // 抽到 boot.js 会让触发控件与回调的对应关系跨文件分散。
 
   byId("create").onclick = (e) => openDrawer(null, e.currentTarget);
 

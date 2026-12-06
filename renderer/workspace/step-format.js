@@ -5,8 +5,7 @@
  * 功能区共用，所以放在 workspace 而不是某个面板。展平（含 flattenedStepId 标注）的唯一实现
  * 仍是 panels/process/graph/flatten.js，这里只是它的入口之一。
  * 不负责：步骤的编辑与持久化（panels/instruction、panels/process）。
- * 主要使用方：recording/*、tasks/profile-drawer.js（loadTaskDetails）、panels/*、ai/，
- * 以及过渡期的 app.js。
+ * 主要使用方：recording/*、tasks/profile-drawer.js（loadTaskDetails）、panels/*、ai/。
  * @requires core.namespace, core.state, panels.process.graph
  */
 
@@ -39,7 +38,12 @@
     script: "执行脚本",
   };
 
-  /** 步骤「说明明细」一行（Expand 卡内明细；demo 的 action 明细同款）。 */
+  /**
+   * 步骤「说明明细」一行（Expand 卡内明细；demo 的 action 明细同款）。
+   * @param {object} item 录制项（其 stepDetails 为数据源）
+   * @param {number} index 步骤在 item.steps 中的下标
+   * @returns {string} 已拼接的明细文本；无明细时为空串
+   */
   function stepDetailText(item, index) {
     const detail = item?.stepDetails?.[index];
     if (!detail) return "";
@@ -52,7 +56,13 @@
     return parts.join(" · ");
   }
 
-  // 可编辑字段遵循提供的 Steps 参考内容，数据仅保存在当前录制项中。
+  /**
+   * 保证 item.stepDetails 与 item.steps 等长（可编辑字段遵循提供的 Steps 参考内容，
+   * 数据仅保存在当前录制项中）。首次访问时按步骤文本启发式推导初值；
+   * 长度不一致（新步骤插入后）整体重建，已有明细会被重置。
+   * @param {object} item 录制项
+   * @returns {void}
+   */
   function ensureStepDetails(item) {
     UI.ai.aiPane.ensureAssistantData(item);
     if (!item.stepDetails || item.stepDetails.length !== item.steps.length)
@@ -78,10 +88,22 @@
   // 展平收敛：executableFlowSteps 只是 panels/process/graph/flatten.js 唯一实现
   // （含 flattenedStepId 标注）的入口，Test 列表、Process 图、playback 事件共用；
   // 过渡期 bridge.js 里 Test 代码的 flatFlowSteps 是同一入口的别名。
+  /**
+   * 展平收敛入口：executableFlowSteps 只是 panels/process/graph/flatten.js 唯一实现
+   * （含 flattenedStepId 标注）的入口，Test 列表、Process 图、playback 事件共用。
+   * @param {Array<object>} steps Flow 步骤树（含嵌套组）
+   * @returns {Array<object>} 展平后的可执行步骤列表
+   */
   function executableFlowSteps(steps) {
     return FlowGraph.flattenFlowSteps(steps).steps;
   }
 
+  /**
+   * 元素的可读标签：按可访问名 → aria-label → placeholder → name → 文本 →
+   * 描述 → 标签名的优先级取第一个非空值，供步骤文本合成使用。
+   * @param {{target?: object}} step 步骤对象
+   * @returns {string} 元素标签；无 target 或全空为空串
+   */
   function elementLabel(step) {
     const t = step.target
     if (!t) return ''
@@ -97,6 +119,12 @@
     )
   }
 
+  /**
+   * Flow 步骤 → 中文业务语句（录制摘要、Test 列表与 AI 上下文共用）；
+   * 跨标签页步骤加 [Tab N] 前缀。无 label 时按 kind 合成。
+   * @param {object} step Flow 步骤对象
+   * @returns {string} 展示文本
+   */
   function flowStepToText(step) {
     const label = elementLabel(step)
     let text
@@ -152,6 +180,12 @@
     return step.page?.index > 0 ? `[Tab ${step.page.index + 1}] ${text}` : text
   }
 
+  /**
+   * Flow 步骤 → 明细对象（type/target/value/tab/url），是 stepDetailText 的
+   * 结构化版本；无对应字段的值以空串占位，保证键齐全。
+   * @param {object} step Flow 步骤对象
+   * @returns {{type: string, target: string, value: string, tab: number, url: string}} 明细对象
+   */
   function flowStepToDetail(step) {
     return {
       type: step.kind,
@@ -162,6 +196,12 @@
     }
   }
 
+  /**
+   * URL → 分组名用的短标签（主机名 + 非根路径）；无法解析的输入去掉协议头与
+   * 尾斜杠后原样显示。
+   * @param {string} url 页面地址
+   * @returns {string} 短标签；空输入为空串
+   */
   function urlLabel(url) {
     if (!url) return ''
     try {
@@ -172,7 +212,11 @@
     }
   }
 
-  /** 在每个标签页内按 URL 分组；切换离开后再返回相同标签页/URL 时，可形成新的节点。 */
+  /**
+   * 在每个标签页内按 URL 分组；切换离开后再返回相同标签页/URL 时，可形成新的节点。
+   * @param {Array<object>} steps Flow 步骤列表
+   * @returns {Array<{id: string, name: string, count: number, tab?: number, url?: string, key?: string}>} 连续分组；无步骤时返回单个占位组
+   */
   function buildGroupsFromSteps(steps) {
     // 按页面索引分别追踪最近的 URL。若中间执行过其他步骤后才返回原标签页/URL，
     // 则开始一个新的连续分组。
@@ -206,6 +250,14 @@
     return groups.length ? groups : [{ id: 'group-1', name: '操作步骤', count: steps.length }]
   }
 
+  /**
+   * Process 画布与 Instruction 行的步骤标签：优先用户/Refine 写入的 label，
+   * 否则按 kind 与目标合成；condition 步骤显示断言与是/否分支目标名。
+   * @param {object} step Flow 步骤对象
+   * @param {number} index 步骤下标（缺目标时的兜底序号）
+   * @param {Array<object>} [groups=[]] 分组列表（condition 标签需要在全 Flow 范围内查分支目标）
+   * @returns {string} 步骤标签
+   */
   function processStepLabel(step, index, groups = []) {
     const target =
       step.target?.description ||
@@ -229,6 +281,11 @@
     }
     if (step.kind === "condition") {
       const flatSteps = executableFlowSteps(groups.flatMap((group) => group.steps || []));
+      /**
+       * 分支目标 id → 目标步骤的 label；找不到（如顺序继续）回退 id 或固定文案。
+       * @param {string} id 目标步骤 id
+       * @returns {string} 展示名
+       */
       const name = (id) =>
         flatSteps.find((candidate) => candidate.id === id)?.label?.trim() ||
         id ||

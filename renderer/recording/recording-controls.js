@@ -27,6 +27,12 @@
   const EMPTY_RECORDING_MESSAGE =
     'No steps have been recorded. A recording without steps will not be saved. Stop recording?'
 
+  /**
+   * Import 开始录制：若地址栏草稿与当前页面不同，新录制应先导航到草稿地址；
+   * 导航成功后才能重置录制状态，避免失败时丢失当前会话。既有录制项不在
+   * 这一步删除（复用第一个标签页）。
+   * @returns {Promise<void>}
+   */
   async function prepareRecording() {
     // 若地址栏草稿与当前页面不同，新录制应先导航到草稿地址；
     // 导航成功后才能重置录制状态，避免失败时丢失当前会话。
@@ -53,7 +59,13 @@
     if (!page.url) byId("recordingAddress").focus();
   }
 
-  /** 开始录制：必要时先把浏览器导航到起始地址，再调 IPC recording:start */
+  /**
+   * 开始录制：必要时先把浏览器导航到起始地址，再调 IPC recording:start。
+   * 必须等浏览器导航完成后才能开始录制；启动失败撤销尚未完成的录制状态。
+   * @param {{preservePage?: boolean}} [options] 分组录制经前缀回放抵达目标
+   *   页面后传 preservePage，保留当前页面不再重复导航
+   * @returns {Promise<void>}
+   */
   async function startBrowserRecording(options = {}) {
     // 必须等浏览器导航完成后才能开始录制。分组录制在前缀回放抵达目标页面后，
     // 可通过 preservePage 保留当前页面，不再重复导航。
@@ -111,7 +123,15 @@
     }
   }
 
-  /** 停止录制：调 IPC recording:stop，引擎返回 Flow 后才把 pending 提交为录制项 */
+  /**
+   * 停止录制：调 IPC recording:stop，引擎返回 Flow 后才把 pending 提交为录制项
+   * （同时停止引擎录制和渲染器媒体；空捕获走独立的非阻塞路径，避免媒体停止
+   * 失败把界面卡在录制状态）。分组重录的捕获经 pending.groupId 转交
+   * finishGroupRecording 落地。
+   * @param {{skipEmptyConfirmation?: boolean}} [options] 抽屉关闭路径传
+   *   skipEmptyConfirmation 跳过空录制确认（那一步已确认过关闭）
+   * @returns {Promise<void>}
+   */
   async function finishBrowserRecording(options = {}) {
     // 同时停止引擎录制和渲染器媒体，但只有引擎返回 Flow 后才提交录制项。
     // 空捕获走独立的非阻塞路径，避免媒体停止失败时把界面卡在录制状态。
@@ -301,6 +321,13 @@
     }
   }
 
+  /**
+   * 明确丢弃没有步骤的捕获，不将其加入录制列表；普通录制和节点（分组）重录
+   * 分别恢复到适当的浏览器/分析视图。
+   * @param {object} state 录制会话状态
+   * @param {object} pending 被丢弃的捕获状态
+   * @returns {void}
+   */
   function exitEmptyRecording(state, pending) {
     // 明确丢弃没有步骤的捕获，不将其加入录制列表。
     // 普通录制和节点录制分别恢复到适当的浏览器/分析视图。

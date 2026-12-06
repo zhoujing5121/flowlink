@@ -4,7 +4,7 @@
  * 职责边界：只保存各页签的填充与复位回调，并在切换页签时分发；页签的具体内容与
  * 何时复位由各页签自己注册——新页签 = 新目录 + 一行 register，工作区框架不用改。
  * 不负责页签条（.summary-tabs）的渲染与键盘导航，那属于 workspace/layout.js。
- * 主要使用方：workspace/layout.js（分发）、各页签模块（注册；过渡期注册语句在 app.js）。
+ * 主要使用方：workspace/layout.js（分发）、各页签模块（注册语句在 boot.js）。
  * @requires core.namespace
  */
 
@@ -38,6 +38,12 @@
     "Record",
   ];
 
+  /**
+   * 页签按钮 id 的派生规则：Instruction/Record 两个页签的静态标记名与页签名不一致
+   * （summaryTabSteps / summaryTabRecords），其余页签直接拼接。
+   * @param {string} name 页签显示名
+   * @returns {string} 页签按钮的元素 id
+   */
   function summaryTabId(name) {
     return name === "Instruction"
       ? "summaryTabSteps"

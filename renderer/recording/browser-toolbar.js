@@ -21,6 +21,11 @@
   const { validatedRecordingURL, createBrowserSurface, navigateRecordingBrowser, addBrowserPage, switchBrowserPage, closeBrowserPage } = UI.require(UI.recording, "browserSession", ["validatedRecordingURL", "createBrowserSurface", "navigateRecordingBrowser", "addBrowserPage", "switchBrowserPage", "closeBrowserPage"]);
   const recordingModules = UI.require(UI, "recording");
 
+  /**
+   * 地址栏 Enter 的导航入口：地址非法时用原生校验气泡提示，
+   * 合法时交给 browserSession 导航。
+   * @returns {void}
+   */
   function openRecordingURL() {
     const address = byId("recordingAddress"),
       url = validatedRecordingURL(address.value);
@@ -32,10 +37,20 @@
     navigateRecordingBrowser(url);
   }
 
+  /**
+   * 捕获控件的旧刷新入口（4.2 拆分时确认无调用方，保留待用户决定去留）；
+   * 现在只是转发到 updateBrowserChrome。
+   * @returns {void}
+   */
   function updateCaptureControl() {
     updateBrowserChrome();
   }
 
+  /**
+   * 刷新录制主按钮（Import/Stop 两态）：录制中点击停止录制，否则开合 Import
+   * 菜单。 finishing / groupPreparing 期间禁用，避免中途再触发录制操作。
+   * @returns {void}
+   */
   function updateRecordingActionButton() {
     const button = byId("prepareRecording"),
       state = recordingSession();
@@ -90,6 +105,11 @@
       }
     }
     const back = byId('recordingBack')
+    /**
+     * 前进/后退/刷新共用的原生标签页 id：活动页没有 nativeId 时
+     * 回退默认标签页 "browser"。
+     * @returns {string} 原生标签页 id
+     */
     const nativeTabId = () => activeBrowserPage()?.nativeId || 'browser'
     if (back) back.onclick = () => host.browser.goBack(nativeTabId())
     const fwd = byId('recordingForward')
@@ -110,6 +130,12 @@
     host.browser.watchBounds(frames)
   }
 
+  /**
+   * 把会话状态画进工具栏：标签页条（签名比对避免无谓替换 DOM，防止焦点丢失）、
+   * 地址栏（焦点在地址栏时不覆盖输入）、历史导航按钮的禁用态、录制按钮与
+   * 页签禁用态。浏览器元素不在文档或被隐藏时直接返回。
+   * @returns {void}
+   */
   function updateBrowserChrome() {
     // 通过已渲染标签页的签名避免无谓替换 DOM，防止焦点丢失；
     // 同时根据所选页面同步地址栏、历史导航控件。

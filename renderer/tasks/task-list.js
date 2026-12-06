@@ -2,9 +2,9 @@
  * 任务列表：从任务存储加载、渲染、筛选 / 搜索 / 状态页签，以及列表行的 Run / Delete。
  *
  * 职责边界：只管列表页。点击行打开抽屉、Run 进入 Design 并启动 Test 都只是转接
- * （tasks/profile-drawer.js 与仍在 app.js / bridge.js 的 Test 入口）。Category 筛选的选项
+ * （tasks/profile-drawer.js 与 panels/test 的运行入口）。Category 筛选的选项
  * 是界面内的演示种子加已保存任务里出现过的类别。
- * 主要使用方：启动加载（过渡期由 bridge.js 触发）、tasks/profile-drawer.js（保存 / 删除后重绘）。
+ * 主要使用方：启动加载（boot.js 触发）、tasks/profile-drawer.js（保存 / 删除后重绘）。
  * @requires core.namespace, core.dom, core.format, core.state, host, sharedUi.dialogs, sharedUi.notifications, tasks.profileDrawer, tasks.serviceLevels, workspace.layout
  */
 
@@ -21,7 +21,12 @@
   const { showConfirmDialog } = UI.require(UI.sharedUi, "dialogs", ["showConfirmDialog"]);
   const { showFlowlinkNotice } = UI.require(UI.sharedUi, "notifications", ["showFlowlinkNotice"]);
 
-  // 列表行操作按钮的禁用规则：Run 需要任务已启用且有录制，Delete 不禁用。
+  /**
+   * 列表行操作按钮的禁用规则：Run 需要任务已启用且有录制，Delete 不禁用。
+   * @param {string} name 操作名（run/delete/edit）
+   * @param {object|null} task 列表条目
+   * @returns {boolean} 应禁用为 true
+   */
   function flowRowActionDisabled(name, task) {
     if (name !== 'run') return false
     const hasRecordings = task && (task.recordingCount || task.recordings?.length || 0) > 0
@@ -36,6 +41,11 @@
   // Category 仍为演示态：选项 = 演示种子 + 已保存任务里出现过的类别，保证下拉不为空。
   const demoCategoryOptions = ["采购", "信息检索"];
 
+  /**
+   * 重绘任务表格。筛选只读取已提交的筛选值，不直接采用输入框中尚未应用的
+   * 内容；每次渲染同步状态页签的无障碍状态，并更新无匹配结果时的空列表提示。
+   * @returns {void}
+   */
   function render() {
     // 筛选只读取已提交的筛选值，不直接采用输入框中尚未应用的内容。
     // 每次渲染还会同步标签页的无障碍状态，并更新无匹配结果时的空列表提示。
@@ -98,7 +108,13 @@
     });
   }
 
-  /** Run：打开 Drawer → Design → 用最近录制回放 */
+  /**
+   * Run：打开 Drawer → Design → 用最近录制回放。
+   * 列表 Run 与 Test 面板共用同一运行入口（runFlowlinkTest），
+   * 回放失败只记日志——列表页没有可展示的运行反馈区。
+   * @param {string} code 任务编码
+   * @returns {Promise<void>}
+   */
   async function runFlow(code) {
     const task = appState.flowData.find((f) => f.code === code)
     if (!task || !(task.recordingCount || task.recordings?.length)) return
@@ -121,7 +137,11 @@
     }
   }
 
-  /** Delete：应用内模态弹窗确认后调 IPC 删除 */
+  /**
+   * Delete：应用内模态弹窗确认后调 IPC 删除，并同步清理内存中的会话与草稿。
+   * @param {string} code 任务编码
+   * @returns {Promise<void>}
+   */
   async function deleteFlow(code) {
     const confirmed = await showConfirmDialog(`确定删除 ${code}？此操作不可撤销。`, {
       confirmLabel: '删除',
@@ -140,6 +160,12 @@
     }
   }
 
+  /**
+   * 关闭列表页筛选弹层（category / service）。外点关闭与程序化关闭共用；
+   * 元素不存在时静默返回（弹层可能尚未渲染）。
+   * @param {string} type 弹层类型（"category" 或 "service"）
+   * @returns {void}
+   */
   function closePopup(type) {
     const popup = byId(type === "category" ? "categoryPopup" : "servicePopup");
     const button = byId(type === "category" ? "category" : "serviceLine");
@@ -147,6 +173,12 @@
     if (button && popup) button.setAttribute("aria-expanded", "false");
   }
 
+  /**
+   * 开合筛选弹层并复位触发器的 aria-expanded；打开 category 弹层时
+   * 清空搜索框并重绘选项。同类弹层的互斥关闭由 document 级外点监听兜底。
+   * @param {string} type 弹层类型（"category" 或 "service"）
+   * @returns {void}
+   */
   function togglePopup(type) {
     const popup = byId(type === "category" ? "categoryPopup" : "servicePopup");
     const button = byId(type === "category" ? "category" : "serviceLine");
@@ -162,6 +194,11 @@
     }
   }
 
+  /**
+   * Category 下拉的选项全集：演示种子 + 已保存任务里出现过的类别（去重去空），
+   * 保证下拉不为空。
+   * @returns {string[]} 选项列表
+   */
   function categoryOptionValues() {
     return [
       ...new Set([
@@ -171,6 +208,11 @@
     ].filter(Boolean);
   }
 
+  /**
+   * 按搜索框输入重绘 category 选项（含 aria-selected 与空态提示）；
+   * 每次打开弹层与输入变化都会调用。
+   * @returns {void}
+   */
   function renderCategoryOptions() {
     const list = byId("categoryOptions");
     if (!list) return;
@@ -198,6 +240,11 @@
     }
   }
 
+  /**
+   * 同步高级筛选展开按钮的状态：aria-expanded、文案（Expand/Collapse）、
+   * 以及收起时已应用的高级筛选计数徽标。
+   * @returns {void}
+   */
   function updateFilterExpansion() {
     const button = byId("expandFilters"),
       expanded = !byId("advancedFilters").hidden,
@@ -215,7 +262,12 @@
 
   // ---- 主进程事件订阅（模块加载时注册；处理器只在事件到达时引用其他符号）----
 
-  /** 从 IPC 加载任务列表并刷新渲染 */
+  /**
+   * 从 IPC 加载任务列表并刷新渲染。启动阶段只读取任务列表元数据；
+   * 录制 Flow 和步骤详情延迟到打开任务抽屉时加载（loadTaskDetails），
+   * 否则任务多时启动会把全部录制读进内存。
+   * @returns {Promise<void>}
+   */
   async function loadTasksFromStore() {
     // 启动阶段只读取任务列表元数据；录制 Flow 和步骤详情延迟到打开任务抽屉时加载。
     try {
@@ -242,8 +294,9 @@
     }
   }
 
-  // ---- 顶层事件绑定（模块加载时执行；入口收口时迁入 boot.js）----
-  // 绑定只在回调里引用其他符号，加载时不调用任何函数，因此可以先于 app.js 执行。
+  // ---- 顶层事件绑定（模块加载时执行）----
+  // 绑定只在回调里引用其他符号，加载时不调用任何函数；4.12 收口后仍留在本模块，
+  // 抽到 boot.js 会让触发控件与回调的对应关系跨文件分散。
 
   byId("toggleNav").onclick = () => {
     const open = byId("shell").classList.toggle("expanded");

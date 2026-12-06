@@ -34,12 +34,25 @@
     "rebuildItemTestFlow",
   ]);
 
+  /**
+   * 捕获动作 → 单行展示文本（旧节点重录路径的步骤文本合成）。
+   * @param {{type: string, url?: string, target?: string, value?: string}} action 捕获动作
+   * @returns {string} 展示文本；不可展示的类型为空串
+   */
   function capturedActionText(action) {
     if (action.type === "navigate") return action.url;
     if (action.type === "input") return `${action.target}: ${action.value}`;
     return "";
   }
 
+  /**
+   * 旧的"单节点重录"启动路径（4.2 拆分时确认 Electron 下无调用方，保留待用户
+   * 决定去留）：将捕获内容路由到现有录制项，以重新录制单条指令而不是新增录制；
+   * finishNodeRecording 会应用这些变更。
+   * @param {object} item 目标录制项
+   * @param {number} index 步骤在 item.steps 中的下标
+   * @returns {void}
+   */
   function beginNodeRecording(item, index) {
     // 将捕获内容路由到现有录制项，以重新录制单条指令，而不是新增录制；
     // finishNodeRecording 会应用这些变更。
@@ -62,6 +75,13 @@
     startBrowserRecording();
   }
 
+  /**
+   * 旧的"单节点重录"收尾（与 beginNodeRecording 配套，同样无调用方）：
+   * 没有捕获到操作时保留原步骤文本；捕获到的操作、元数据和截图槽位
+   * 都在同一个节点索引处更新。
+   * @param {object} state 录制会话状态（pending 携带重录目标与捕获内容）
+   * @returns {void}
+   */
   function finishNodeRecording(state) {
     // 没有捕获到操作时保留原步骤文本；捕获到的操作、元数据和截图槽位
     // 都在同一个节点索引处更新。
@@ -133,7 +153,16 @@
     byId("assistantInput").focus();
   }
 
-  /** 重新录制某个流程组，或在流程组之前/之后添加录制。 */
+  /**
+   * 重新录制某个流程组，或在流程组之前/之后添加录制。准备过程是受保护的
+   * 多步状态转换：先恢复起始页，再经前缀回放把原生浏览器带到目标组边界，
+   * 最后在回放所得的原生页面上开始捕获，不再导航离开该页面。任一准备步骤
+   * 失败都清除临时捕获信息并回到分析视图（alert 提示）。
+   * @param {object} item 目标录制项
+   * @param {string} groupId 目标流程组 id
+   * @param {string} mode "replace" 替换 / "before" 前插 / "after" 后插
+   * @returns {Promise<void>}
+   */
   async function beginGroupRecording(item, groupId, mode) {
     // 准备过程是受保护的多步状态转换：先恢复起始页，再回放到选定流程组的边界，
     // 最后在回放所得的原生页面上开始捕获，不再导航离开该页面。
@@ -238,6 +267,15 @@
     }
   }
 
+  /**
+   * 分组重录收尾：同步替换或插入步骤、详情和截图范围，再根据更新后的扁平
+   * 步骤序列重建分组及测试 Flow 状态。已有 processFlow 的录制走 Flow 步骤树
+   * 路径（含落盘）；否则走旧的 steps/stepDetails 平行数组路径。
+   * @param {object} state 录制会话状态
+   * @param {object} pending 本轮捕获的临时状态（groupId/groupMode/recordedSteps 等）
+   * @param {object} item 目标录制项
+   * @returns {Promise<void>}
+   */
   async function finishGroupRecording(state, pending, item) {
     // 同步替换或插入步骤、详情和截图范围，再根据更新后的扁平步骤序列重建分组及测试 Flow 状态。
     const groupViews = ensureProcessGroups(item);
