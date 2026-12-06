@@ -9,7 +9,7 @@
  * 级别裁剪视图（端点提升 + 平行边合并）与下钻步骤卡视图。
  * 不负责：展平与叶计数（flatten.js）、编号与深度（numbering.js）、泳道模型
  * （swimlane-model.js）、dagre 布局（layout.js）。
- * 主要使用方：app.js 的 Process 画布（过渡期经过渡期别名 FlowGraph）与
+ * 主要使用方：canvas/scene.js（Process 画布场景来源）与
  * tests/renderer/panels/process/graph/、tests/engine/nested-grouping 回归测试。
  * @requires core.namespace, panels.process.graph, panels.process.graph.flatten, panels.process.graph.numbering
  */
@@ -34,6 +34,10 @@
    * 回跳判定按提升后端点重算），完全相同的平行边合并（保留分支标签）；
    * level ≥ 最深组级时与全量视图等价（走 legacy 发射路径，输出逐字节一致）。
    * options.stepUnits：裸步骤逐张成卡（下钻视图用；配合 level=1）。
+   * @param {{steps?: Array<object>}} flow Flow 对象
+   * @param {{level?: number, stepUnits?: boolean}} [options] level 级别裁剪；
+   *   stepUnits 下钻视图（裸步骤逐张成卡）
+   * @returns {{nodes: object[], edges: object[], segments: object[], entries: object[], nodeById: Map<string, object>, nodeByStepId: Map<string, object>}} 图模型
    */
   function buildGraph(flow, options) {
     const steps = flow && Array.isArray(flow.steps) ? flow.steps : [];
@@ -82,9 +86,18 @@
     let cursor = 0;
     let counter = 0;
     let bareRun = [];
+    /**
+     * 扁平下标 → 所在段号；越界（步进到末尾）时归入最后一段。
+     * @param {number} index 扁平下标
+     * @returns {number} 段号
+     */
     const segmentIndexAt = (index) =>
       index < entries.length ? segmentOf[index] : segments.length - 1;
     // 把一段连续扁平下标 [firstIndex, lastIndex) 按 condition 切成卡 + 判断节点。
+    /**
+     * 把累积的裸步骤区间作为一个"未分组"节点发射。
+     * @returns {void}
+     */
     const flushBare = () => {
       if (!bareRun.length) return;
       const first = bareRun[0];
@@ -95,8 +108,21 @@
       });
       bareRun = [];
     };
+    /**
+     * 把 [firstIndex, lastIndex) 切成动作卡与独立判断节点：condition 步骤
+     * 提取为菱形节点，动作步骤在条件处切分为 partN 卡。
+     * @param {number} firstIndex 起始扁平下标（含）
+     * @param {number} lastIndex 结束扁平下标（不含）
+     * @param {{id: string, type: string, label: string, containerId?: string|null, step?: object}} meta 节点元信息
+     * @returns {void}
+     */
     const emitRange = (firstIndex, lastIndex, meta) => {
       let runStart = -1;
+      /**
+       * 把 [runStart, endExclusive) 作为一张动作卡发射并复位 runStart。
+       * @param {number} endExclusive 结束下标（不含）
+       * @returns {void}
+       */
       const flushCard = (endExclusive) => {
         if (runStart < 0) return;
         const node = {
@@ -141,6 +167,14 @@
     // —— 嵌套分组推导：含子分组的组渲染为容器节点（外层组卡包含内层组卡），
     // 直接步骤段成为容器内的连续步骤卡，子分组递归同规则（深度无上限）。
     // 容器不参与边链/分支目标解析（边按执行语义连接卡与判定节点）。
+    /**
+     * 发射一个组的节点：无子组的组为单张卡；含子组的组为容器节点，
+     * 直接步骤段成为容器内的步骤卡，子分组递归。返回推进后的扁平游标。
+     * @param {object} group 组步骤对象
+     * @param {number} firstIndex 组的起始扁平下标
+     * @param {string|null} containerId 外层容器组 id（顶层为 null）
+     * @returns {number} 该组占用的扁平区间之后的游标
+     */
     const emitGroup = (group, firstIndex, containerId) => {
       const children = group.steps || [];
       const count = countExecutable(children);
@@ -172,6 +206,10 @@
       let cursor = firstIndex;
       let runStart = -1;
       let runSeq = 0;
+      /**
+       * 把累积的组内直接步骤区间作为容器内的"直接步骤"卡发射。
+       * @returns {void}
+       */
       const flushRun = () => {
         if (runStart < 0) return;
         emitRange(runStart, cursor, {
@@ -197,12 +235,29 @@
     // —— 级别视图发射：深度 == level 的组与无子组的组为叶子卡，更浅的含子组
     // 组为容器；stepUnits 时裸步骤逐张成卡（下钻视图）。结构与 legacy 的
     // emitGroup 同构（容器几何包含、emitRange 条件切分/判定节点提取复用）。
+    /**
+     * 级别/下钻视图的整体发射入口：从扁平游标 0 重新发射全部节点
+     * （替代 legacy 路径的输出）。
+     * @returns {void}
+     */
     const emitLevelUnits = () => {
       let cursor = 0;
       let ungroupedSeq = 0;
+      /**
+       * 级别视图的递归发射：深度 == level 或无子组的组为叶子卡，
+       * 更浅的含子组组为容器；组间直接步骤按 stepUnits 决定成卡粒度。
+       * @param {Array<object>} list 当前层级的步骤列表
+       * @param {number} depth 当前分组深度（顶层为 1）
+       * @param {string|null} containerId 外层容器组 id
+       * @returns {void}
+       */
       const emitList = (list, depth, containerId) => {
         let runStart = -1;
         let runSeq = 0;
+        /**
+         * 把累积的直接步骤区间发射：stepUnits 下逐张步骤卡，否则一张区间卡。
+         * @returns {void}
+         */
         const flushRun = () => {
           if (runStart < 0) return;
           if (stepUnits) {
@@ -324,6 +379,15 @@
     //（连到判定后的下一个顺延节点；段末则连段 End 哨）。
     // 可连的目标类型：组卡/未分组伪组/步骤卡（下钻视图）/判定节点。
     const LINKABLE = ["group", "ungrouped", "step", "decision"];
+    /**
+     * 为判断节点补是/否分支边：目标可解析且可连时连目标（目标序更早判回跳边），
+     * 否则缺省分支沿顺延节点，段末连段 End 哨。
+     * @param {object} sourceNode 判断节点
+     * @param {object} conditionStep 判断步骤（trueStepId/falseStepId）
+     * @param {object|null} nextNode 顺延的下一个可连节点
+     * @param {object|null} segEnd 本段的 End 哨节点
+     * @returns {void}
+     */
     const addBranchEdges = (sourceNode, conditionStep, nextNode, segEnd) => {
       const targets = [
         [conditionStep.trueStepId, "是", "true"],

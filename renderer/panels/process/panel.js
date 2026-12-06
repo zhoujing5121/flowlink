@@ -11,10 +11,9 @@
  * 组操作、拆组下钻），动作本体在 editing.js；jumpToProcessGroup 供 Reference
  * 活动徽片跳转 Process 并滚动高亮。
  * 不负责：场景组装与 X6 转换（canvas/*）、组编辑动作（editing.js）、
- * 组视图推导（model.js）、AI 面板刷新本体（renderAIPanel 仍在 app.js，过渡期）。
- * 主要使用方：app.js（Process 页签注册、Reference 跳转别名）、
+ * 组视图推导（model.js）、AI 面板刷新本体（ai/ai-pane.js）。
+ * 主要使用方：boot.js（Process 页签注册）、ai/ai-advice.js（Reference 域跳转）、
  * workspace/layout.js（renderSummaryWorkspace 渲染后经命名空间调用 bindProcessMap）。
- * 过渡期：renderAIPanel 仍在 app.js（随 4.11 迁 ai/），经 legacy-global 引用。
  * @requires core.namespace, core.dom, core.state, panels.process.canvas.canvasApi, panels.process.canvas.scene, panels.process.editing, panels.process.graph, panels.process.model, recording.groupRecording, sharedUi.notifications, sharedUi.stepEditor, workspace.layout
  */
 
@@ -69,7 +68,14 @@
     ["buildFlowScene", "buildSwimlaneScene", "SOURCE_COLORS"],
   );
 
-  /** Process 视图状态解析（含下钻链守卫：任一 hop 失效即重置）。 */
+  /**
+   * Process 视图状态解析（含下钻链守卫：任一 hop 失效即重置）。
+   * @param {object|null} item 录制项（视图状态挂在 item 上）
+   * @param {object|null} flow 已水合的 Flow
+   * @returns {{view: string, expanded: boolean, level: number, maxLevel: number,
+   *   segments: Array<object>, drill: string[], drillHops: Array<object>,
+   *   drillTarget: object|null, numbering: Map<string, string>|null}} 视图状态
+   */
   function resolveProcessViewState(item, flow) {
     const view = item?.processView === "swimlane" ? "swimlane" : "flow";
     const expanded = Boolean(item?.processExpanded);
@@ -127,7 +133,13 @@
     };
   }
 
-  /** 工具栏填充：视图菜单 radio 态、Expand 开关、级别切换器段、下钻面包屑。 */
+  /**
+   * 工具栏填充：视图菜单 radio 态、Expand 开关、级别切换器段、下钻面包屑。
+   * @param {Element} canvas Process 画布容器
+   * @param {object|null} item 录制项（processFlow 决定级别切换器显隐）
+   * @param {object} state resolveProcessViewState 的解析结果
+   * @returns {void}
+   */
   function fillProcessToolbar(canvas, item, state) {
     const swim = state.view === "swimlane";
     const viewLabel = canvas.querySelector("[data-process-view-label]");
@@ -215,6 +227,14 @@
     }
   }
 
+  /**
+   * Process 页签填充：状态与错误条、引擎可用性检查（dagre+X6 缺失时显式报错
+   * 而非白屏）、视图状态与工具栏、回放结果映射、图模型组装（下钻时重打全局
+   * 扁平 id）、场景渲染收敛为 createCanvas(canvas).render(...)，并铺设组操作条。
+   * @param {Element} panel Process 页签的分区容器
+   * @param {object|null} item 当前聚焦的录制项
+   * @returns {void}
+   */
   function fillProcessPanel(panel, item) {
     const canvas = panel.querySelector(".process-canvas");
     canvas.querySelector(".canvas-view-controls").hidden = false;
@@ -401,6 +421,14 @@
       const actions = rowTemplate("processGroupActionsTemplate").cloneNode(true);
       actions.dataset.groupActions = group.id;
       actions.hidden = item.selectedGroup !== group.id;
+      /**
+       * 设置操作按钮的禁用态与原因提示：全局编辑受阻（Flow 未加载 / 录制中 /
+       * 回放中）优先，加上按钮特有的原因（已在首/末组等）。按钮缺失时静默——
+       * 模板可能注释掉部分按钮（见函数体内注释）。
+       * @param {HTMLButtonElement|null} button 操作按钮
+       * @param {string} [extraReason=""] 按钮特有的附加禁用原因
+       * @returns {void}
+       */
       const setEditState = (button, extraReason = "") => {
         // 模板可能隐藏部分操作按钮（当前 Add step / Add after / Rename / Move / Merge
         // 被注释掉）：接线必须容忍按钮缺失。此前在 null.dataset 上直接抛错，会把
@@ -444,6 +472,13 @@
   }
 
   let processCanvasObserver;
+  /**
+   * 接线 Process 画布的全部交互语义：手势（空白拖拽平移、滚轮光标缩放、
+   * 按钮/键盘缩放与 fit）、视图/级别/下钻切换、组选中、右键菜单（步骤/分组）、
+   * 组操作与拆组下钻。动作本体在 editing.js / group-recording.js，
+   * 本函数只做事件到动作的转接。重复调用先断开旧的 ResizeObserver。
+   * @returns {void}
+   */
   function bindProcessMap() {
     // Canvas 平移/缩放及分组操作仅属于当前视图；被选中的分组保存在录制项中，
     // 以便助手也能读取相同上下文。
@@ -463,6 +498,11 @@
       },
     });
     if (!engine) return;
+    /**
+     * 把选中组的操作条定位到组卡旁（画布坐标，超出画布时水平翻到左侧），
+     * 平移缩放后也要重算（onViewChange 调用）。
+     * @returns {void}
+     */
     const placeGroupActions = () => {
       const group = [...canvas.querySelectorAll("[data-canvas-group]")].find(
           (element) => element.dataset.canvasGroup === item.selectedGroup,
@@ -490,11 +530,23 @@
     let drag = null;
     // 缩放百分比与分组操作条位置跟随 X6 变换（替代旧 paint() 对 world
     // transform 的同步）：onViewChange 经 createCanvas 的 hooks 接线。
+    /**
+     * 适配画布：内容尺寸来自布局产出（render 写入引擎内部 world），
+     * 水平居中、顶部至少 24px、缩放夹在 [0.2, 1]（换算在引擎内）。
+     * @returns {void}
+     */
     const fit = () => {
       // 与旧实现同公式：内容尺寸来自布局产出（render 写入引擎内部 world），
       // 水平居中、顶部至少 24px、缩放夹在 [0.2, 1]。
       engine.fit();
     };
+    /**
+     * 缩放入口：乘法系数与缩放中心透传给引擎（加法→绝对值的换算在 engines 内）。
+     * @param {number} factor 缩放系数（>1 放大）
+     * @param {number} [cx=画布宽/2] 缩放中心 x（画布坐标）
+     * @param {number} [cy=画布高/2] 缩放中心 y（画布坐标）
+     * @returns {void}
+     */
     const scale = (
       factor,
       cx = canvas.clientWidth / 2,
@@ -674,6 +726,10 @@
       drag.x = e.clientX;
       drag.y = e.clientY;
     };
+    /**
+     * 空白拖拽结束的统一出口：清 drag 状态并摘除 panning 光标类。
+     * @returns {void}
+     */
     const end = () => {
       drag = null;
       canvas.classList.remove("panning");
@@ -709,10 +765,18 @@
     };
     const stepMenu = canvas.querySelector("#canvasStepMenu");
     const groupMenu = canvas.querySelector("#canvasGroupMenu");
+    /**
+     * 关闭步骤右键菜单并清空其步骤下标标记（防陈旧点击）。
+     * @returns {void}
+     */
     const hideStepMenu = () => {
       stepMenu.hidden = true;
       stepMenu.dataset.stepIndex = "";
     };
+    /**
+     * 关闭分组右键菜单并清空其组 id 标记；菜单不存在时静默。
+     * @returns {void}
+     */
     const hideGroupMenu = () => {
       if (!groupMenu) return;
       groupMenu.hidden = true;
@@ -720,6 +784,12 @@
     };
     // 菜单 position:fixed，直接用视口坐标定位，右/下边界按视口夹取，
     // 彻底规避 world 的 translate/scale 换算与 canvas overflow:hidden 裁剪。
+    /**
+     * 把 position:fixed 菜单定位到指针处（视口边界内夹取）。
+     * @param {HTMLElement} menu 菜单元素
+     * @param {MouseEvent} e 定位事件（取 clientX/clientY）
+     * @returns {void}
+     */
     const placeMenu = (menu, e) => {
       menu.hidden = false;
       const width = menu.offsetWidth || 160;
@@ -729,6 +799,13 @@
       menu.style.top =
         Math.max(8, Math.min(window.innerHeight - height - 8, e.clientY)) + "px";
     };
+    /**
+     * 打开步骤右键菜单：定位目标组，按"是否组首步"禁用拆组项，
+     * 并记录步骤下标供菜单点击时读取。
+     * @param {MouseEvent} e 右键事件
+     * @param {string} stepIndex 步骤扁平下标（data 属性传入）
+     * @returns {void}
+     */
     const showStepMenu = (e, stepIndex) => {
       e.preventDefault();
       e.stopPropagation();
@@ -746,6 +823,13 @@
       stepMenu.dataset.stepIndex = String(stepIndex);
       placeMenu(stepMenu, e);
     };
+    /**
+     * 打开分组右键菜单：按组序设置首/末组的禁用项（上移/下移/并入），
+     * 编辑受阻原因与组操作按钮同源（editBlockedReason）。
+     * @param {MouseEvent} e 右键事件
+     * @param {Element} groupEl 被右键的组卡元素
+     * @returns {void}
+     */
     const showGroupMenu = (e, groupEl) => {
       e.preventDefault();
       e.stopPropagation();
@@ -770,6 +854,12 @@
             ? "Stop the running replay to edit steps and groups."
             : "";
       groupMenu.dataset.groupId = groupId;
+      /**
+       * 设置分组菜单项的禁用态与原因（按钮缺失时静默）。
+       * @param {string} name 菜单项名（rename/up/down/merge/delete/record/before/after）
+       * @param {string} reason 禁用原因；空串表示可用
+       * @returns {void}
+       */
       const setItem = (name, reason) => {
         const btn = groupMenu.querySelector(`[data-cmenu-group="${name}"]`);
         if (!btn) return;

@@ -10,7 +10,7 @@
  * 不负责：层级编号与深度（numbering.js）、图模型（graph-model.js）、泳道
  * （swimlane-model.js）、dagre 布局（layout.js）；不碰 DOM。
  * 主要使用方：graph-model.js、swimlane-model.js（加载期依赖）、workspace/step-format.js、
- * tasks/profile-drawer.js、过渡期的 app.js / bridge.js（经过渡期别名 FlowGraph）。
+ * tasks/profile-drawer.js。
  * @requires core.namespace
  */
 
@@ -24,11 +24,21 @@
    * - entries：与 steps 同序的包装数组（{ step, flattenedStepId, index, groupId }），
    *   groupId = 拥有它的最外层顶层 group id（无组为 null）；
    * - indexById：flattenedStepId → 下标映射（playback 事件按 stepId 对齐用）。
+   * @param {Array<object>} steps Flow 步骤树（顶层列表）
+   * @returns {{steps: object[], entries: object[], indexById: Map<string, number>}} 展平结果
    */
   function flattenFlowSteps(steps) {
     const stepsOut = [];
     const entries = [];
     const indexById = new Map();
+    /**
+     * 深度优先遍历：组递归下钻并累积 id 前缀（g2/a1 形态）；
+     * ownerGroupId 记录最外层顶层组（内层组不改变归属）。
+     * @param {Array<object>} list 当前层级的步骤列表
+     * @param {string} prefix 已累积的 id 前缀（空串为顶层）
+     * @param {string|null} ownerGroupId 最外层顶层组 id
+     * @returns {void}
+     */
     const visit = (list, prefix, ownerGroupId) => {
       for (const step of list || []) {
         if (!step || typeof step !== "object") continue;
@@ -52,6 +62,12 @@
     return { steps: stepsOut, entries, indexById };
   }
 
+  /**
+   * 递归数可执行叶步骤（组不计、叶子计 1）：即组的扁平跨度，
+   * 供 graph-model 与 swimlane-model 推导节点跨度。
+   * @param {Array<object>} list 步骤树（顶层列表）
+   * @returns {number} 可执行叶步骤数
+   */
   function countExecutable(list) {
     let n = 0;
     for (const step of list || []) {

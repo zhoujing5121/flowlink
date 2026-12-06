@@ -9,9 +9,8 @@
  * 网格坐标产出列背景/列头/阶段带/任务卡/哨与顺序·分支·回跳边。边只带
  * status（base/taken/dim）与 route（polyline/bow/curve）这类引擎中性描述，
  * 颜色与连接器由 canvas/engines/x6.js 映射。
- * 不负责：视图状态解析与工具栏（app.js，随 4.6 迁 panels/process）、X6 转换、
- * 事件语义。
- * 主要使用方：app.js 的 fillProcessPanel（随 4.6 迁 panels/process）。
+ * 不负责：视图状态解析与工具栏（panels/process/panel.js）、X6 转换、事件语义。
+ * 主要使用方：panels/process/panel.js 的 fillProcessPanel。
  * @requires core.namespace, panels.process.canvas.nodeViews, panels.process.graph, workspace.stepFormat
  */
 
@@ -186,6 +185,12 @@
    * @returns {Array<object>} 场景边（route/sourcePoint/targetPoint/vertices/status/label）
    */
   function buildFlowEdges(graph, overlay) {
+    /**
+     * 矩形节点朝 toward 方向的边界锚点：中心连线与矩形边的交点。
+     * @param {{cx: number, cy: number, width: number, height: number}} node 矩形节点
+     * @param {{x: number, y: number}} toward 对端方向点
+     * @returns {{x: number, y: number}} 边界锚点坐标
+     */
     const rectBoundary = (node, toward) => {
       const dx = toward.x - node.cx;
       const dy = toward.y - node.cy;
@@ -196,6 +201,12 @@
       );
       return { x: node.cx + dx * scale, y: node.cy + dy * scale };
     };
+    /**
+     * 菱形判断节点朝 toward 方向的顶点：更垂直走上下顶点，更横向走左右顶点。
+     * @param {{cx: number, cy: number, width: number, height: number}} node 菱形节点
+     * @param {{x: number, y: number}} toward 对端方向点
+     * @returns {{x: number, y: number}} 顶点坐标
+     */
     const decisionVertex = (node, toward) => {
       const dx = toward.x - node.cx;
       const dy = toward.y - node.cy;
@@ -209,6 +220,14 @@
         y: node.cy,
       };
     };
+    /**
+     * 前向边判定：有 dagre 路由点、非回跳、且目标确实在源下方
+     * （否则按回跳/同层的外弓处理）。
+     * @param {{points?: Array<object>, kind: string}} edge 图模型边
+     * @param {{cy: number}} from 源节点
+     * @param {{cy: number}} to 目标节点
+     * @returns {boolean} 前向边为 true
+     */
     const forwardEdge = (edge, from, to) =>
       Array.isArray(edge.points) &&
       edge.points.length >= 2 &&
@@ -225,6 +244,11 @@
         return !!target && forwardEdge(edge, node, target);
       });
       if (out.length !== 2) continue;
+      /**
+       * 分支的横向偏移量（目标与判断节点中心的 x 距离），用于出向分配。
+       * @param {object} edge 判断节点的出边
+       * @returns {number} 横向偏移
+       */
       const lateralOf = (edge) =>
         Math.abs((graph.nodeById.get(edge.to)?.cx ?? node.cx) - node.cx);
       const [first, second] = out;
@@ -611,6 +635,11 @@
 
     const overlay = { resultByStepId, hasResults, runFinished };
     const nodes = [];
+    /**
+     * 列左缘的 x 坐标（网格自算，不走 dagre）。
+     * @param {number} index 列下标
+     * @returns {number} 列左缘 x
+     */
     const colX = (index) => lane.laneLeft + index * lane.columnWidth;
 
     // 背景列条 + 列头/阶段带标签 + 任务卡（z：背景 0、标签/任务卡 2，边 1）
@@ -680,11 +709,29 @@
     const edges = [];
     let edgeSeq = 0;
     const taskById = new Map(lane.tasks.map((task) => [task.id, task]));
+    /**
+     * 泳道边的回放状态：无回放结果为 base；目标被进入为 taken，否则 dim
+     * （泳道没有哨节点，不需要 runFinished 特判）。
+     * @param {object} toTask 目标任务
+     * @returns {string} "base" | "taken" | "dim"
+     */
     const statusOf = (toTask) => {
       if (!overlay.hasResults) return "base";
       const entered = graphNodeEntered(toTask, lane.entries, overlay.resultByStepId);
       return entered ? "taken" : "dim";
     };
+    /**
+     * 组装并压入一条泳道场景边（z=1，polyline/bow 两种路由）。
+     * @param {{x: number, y: number}} source 起点坐标
+     * @param {{x: number, y: number}} target 终点坐标
+     * @param {string|null} label 边标签（是/否）
+     * @param {string|null} branch 分支名（true/false）
+     * @param {string} status base/taken/dim
+     * @param {Array<{x: number, y: number}>|null} vertices 折线中间点
+     * @param {string} [route] 路由类型，缺省 polyline
+     * @param {number} [bow] 弓高（route 为 bow 时必填）
+     * @returns {void}
+     */
     const pushLaneEdge = (source, target, label, branch, status, vertices, route, bow) => {
       edges.push({
         id: "lane-edge-" + edgeSeq++,
@@ -699,9 +746,28 @@
         branch: branch || null,
       });
     };
+    /**
+     * 泳道顺序/分支边的几何：目标在下方走底缘→顶缘的折线（中点水平段），
+     * 同层或回跳走右缘到右缘的外弓（与 Flow 视图回跳边同形态）。
+     * @param {object} from 源任务
+     * @param {object} to 目标任务
+     * @param {string|null} label 边标签（是/否）
+     * @param {string|null} branch 分支名（true/false）
+     * @returns {void}
+     */
     const laneEdge = (from, to, label, branch) => {
       const status = statusOf(to);
+      /**
+       * 任务卡底缘中点（顺序边起点）。
+       * @param {object} task 任务卡
+       * @returns {{x: number, y: number}} 坐标
+       */
       const bottomOf = (task) => ({ x: task.x + task.width / 2, y: task.y + task.height });
+      /**
+       * 任务卡顶缘中点（顺序边终点）。
+       * @param {object} task 任务卡
+       * @returns {{x: number, y: number}} 坐标
+       */
       const topOf = (task) => ({ x: task.x + task.width / 2, y: task.y });
       const source = bottomOf(from);
       const target = topOf(to);

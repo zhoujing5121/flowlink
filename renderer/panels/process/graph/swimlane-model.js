@@ -7,7 +7,7 @@
  * （列 × 带内行槽，不走 dagre）。泳道几何常量与 CSS 对齐（demo FlowLink.11.20 校准）。
  * 不负责：展平与叶计数（flatten.js）、编号（numbering.js）、图模型（graph-model.js）、
  * dagre 布局（layout.js）；不碰 DOM。
- * 主要使用方：app.js 的 Process 泳道视图（过渡期经过渡期别名 FlowGraph）与
+ * 主要使用方：canvas/scene.js（Process 泳道场景来源）与
  * tests/renderer/panels/process/graph/swimlane-levels 回归测试。
  * @requires core.namespace, panels.process.graph, panels.process.graph.flatten, panels.process.graph.numbering
  */
@@ -43,6 +43,9 @@
    * 节点 = 次级任务卡（L2 组卡 / 步骤卡），lane = 自身标签 → 最近祖先（L1）
    * → 未标注。measure(task) → { height }（卡高按真实内容实测；宽度恒定）。
    * 坐标为自算网格（列 × 带内行槽），不走 dagre。
+   * @param {{steps?: Array<object>}} flow Flow 对象
+   * @param {((task: object) => {height: number})|undefined} [measure] 卡高实测回调
+   * @returns {{columns: object[], bands: object[], tasks: object[], edges: object[], start: object, end: object, worldWidth: number, worldHeight: number, numbering: Map<string, string>, entries: object[], laneLeft: number, headerHeight: number, columnWidth: number, cardWidth: number, cardPad: number}} 泳道模型
    */
   function buildSwimlane(flow, measure) {
     const steps = flow && Array.isArray(flow.steps) ? flow.steps : [];
@@ -53,11 +56,22 @@
     // —— 分支兄弟组合并：同一 condition 的 true/false 目标（叶步骤 id）落在
     // 不同顶层组 → 并查集合并为一条阶段带。
     const parentOf = new Map(topGroups.map((group) => [group.id, group.id]));
+    /**
+     * 并查集 find：沿 parentOf 找到所在集合的根（路径不压缩，规模小无需优化）。
+     * @param {string} id 顶层组 id
+     * @returns {string} 所在集合的根组 id
+     */
     const find = (id) => {
       let root = id;
       while (parentOf.get(root) !== root) root = parentOf.get(root);
       return root;
     };
+    /**
+     * 并查集 union：两个顶层组合并为同一阶段带集合。
+     * @param {string} a 组 id
+     * @param {string} b 组 id
+     * @returns {void}
+     */
     const union = (a, b) => {
       const ra = find(a);
       const rb = find(b);
@@ -69,6 +83,12 @@
         topGroupByStepId.set(entry.step.id, entry.groupId);
     }
     const branchLabelOf = new Map(); // root → 分支标题（首个合并条件）
+    /**
+     * 递归遍历步骤树：把同一 condition 的 true/false 目标落在不同顶层组的
+     * 情况并入查集，并记录合并集的分支标题（取首个触发合并的条件）。
+     * @param {Array<object>} list 步骤树（顶层列表）
+     * @returns {void}
+     */
     const walkConditions = (list) => {
       for (const step of list || []) {
         if (!step || typeof step !== "object") continue;
@@ -96,6 +116,11 @@
     {
       let run = null;
       let cursor = 0;
+      /**
+       * 步骤的扁平跨度：组为其可执行叶数，裸步骤为 1。
+       * @param {object} step 步骤对象
+       * @returns {number} 跨度
+       */
       const countOf = (step) =>
         step && step.kind === "group" ? countExecutable(step.steps) : 1;
       for (const item of steps) {
@@ -198,10 +223,22 @@
     // condition 不成卡（分支点由带标签的分支边表达）；其边源回溯到
     // 前一个覆盖任务（demo 的 split/merge 同形态）。
     const tasks = [];
+    /**
+     * 任务的泳道键：自身 targetSystem 优先，否则继承顶层组的，再否则空串
+     * （落「未标注」列）。
+     * @param {string|null|undefined} own 任务自身的 targetSystem
+     * @param {object|null} topGroup 所属顶层组
+     * @returns {string} 泳道键（空串 = 未标注）
+     */
     const effectiveSystem = (own, topGroup) =>
       (own && String(own).trim()) ||
       (topGroup?.targetSystem && String(topGroup.targetSystem).trim()) ||
       "";
+    /**
+     * 任务卡资格：condition 不成卡（分支点由带标签的分支边表达）。
+     * @param {object} item 步骤对象
+     * @returns {boolean} 可成卡为 true
+     */
     const isUnit = (item) =>
       item && typeof item === "object" && item.kind !== "condition";
     for (const band of bands) {
@@ -304,6 +341,12 @@
       if (entry.step?.id && !stepIdToIndex.has(entry.step.id))
         stepIdToIndex.set(entry.step.id, entry.index);
     // 条件不成卡：边源/目标回溯到最近覆盖任务（源向后、目标向前再向后）。
+    /**
+     * 扁平下标 → 覆盖它的任务卡；下标落在 condition（不成卡）上时，
+     * 向前找最近的任务（边源），找不到再向后找（边目标兜底）。
+     * @param {number} index 扁平下标
+     * @returns {object|undefined} 覆盖任务；整个流程无任务为 undefined
+     */
     const resolveTaskAt = (index) => {
       if (taskByIndex.has(index)) return taskByIndex.get(index);
       for (let i = index - 1; i >= 0; i--)
@@ -313,6 +356,11 @@
       return undefined;
     };
     const laneEdges = [];
+    /**
+     * 去重入边：from/to/kind/label 全同的边只保留首条。
+     * @param {object} edge 泳道边
+     * @returns {void}
+     */
     const pushEdge = (edge) => {
       const key = [edge.from, edge.to, edge.kind, edge.label || ""].join("|");
       if (laneEdges.some((item) => [item.from, item.to, item.kind, item.label || ""].join("|") === key))

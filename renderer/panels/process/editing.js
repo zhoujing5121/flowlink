@@ -67,6 +67,11 @@
     input.focus();
     input.select();
     let done = false;
+    /**
+     * 提交/取消的统一出口：done 防重入（Enter 后紧跟的 blur 不会二次提交）。
+     * @param {boolean} apply true 提交新值，false 取消还原
+     * @returns {void}
+     */
     const commit = (apply) => {
       if (done) return;
       done = true;

@@ -11,7 +11,7 @@
  * （不提供串行回退视图）。
  * 不负责：图模型推导（graph-model.js）、泳道网格坐标（swimlane-model.js 自算，
  * 不经本文件）；不碰 DOM。
- * 主要使用方：app.js 的 Process 画布（过渡期经过渡期别名 FlowGraph）。
+ * 主要使用方：canvas/scene.js（Flow 视图布局）。
  * @requires core.namespace
  */
 
@@ -24,9 +24,21 @@
   const CONTAINER_HEADER = 52;
   const CONTAINER_PAD = { x: 14, y: 14 };
 
+  /**
+   * 划分连通分量（并查集）：只看非容器节点。输出按分量内最小 firstIndex
+   * 稳定排序，保证无坐标依赖时布局输出确定。
+   * @param {{nodes: object[], edges: object[]}} graph 非容器子图
+   * @returns {Array<Array<object>>} 分量数组（每个分量是节点数组）
+   */
   function computeComponents(graph) {
     const layoutNodes = graph.nodes.filter((node) => !node.container);
     const parent = new Map();
+    /**
+     * 并查集 find：带路径压缩（沿途节点直接挂根），分量划分的次数多，
+     * 压缩让后续 find 均摊近常数。
+     * @param {string} id 节点 id
+     * @returns {string} 所在分量的根 id
+     */
     const find = (id) => {
       let root = id;
       while (parent.get(root) !== root) root = parent.get(root);
@@ -66,6 +78,9 @@
    * 布局结果写到 node.cx/cy（中心）、left/top（左上）、width/height；
    * graph.worldWidth/worldHeight 为画布内容尺寸。
    * window.__flowlinkDagre 缺失时返回 false。
+   * @param {{nodes: object[], edges: object[], worldWidth?: number, worldHeight?: number}} graph buildGraph 的图模型（原地写入坐标）
+   * @param {((node: object) => {width: number, height: number})|undefined} [measure] 卡尺寸实测回调（组卡由调用方先渲染再量）
+   * @returns {boolean} 布局成功为 true；dagre 缺失为 false
    */
   function layoutGraph(graph, measure) {
     const dagre = window.__flowlinkDagre;
@@ -156,6 +171,12 @@
     // —— 容器边界（嵌套分组）：dagre 只排非容器节点；容器 = 其直接子节点
     // 包围盒 + 头部 + 内边距，自最深容器向上逐层包裹，并计入世界尺寸。
     const containers = graph.nodes.filter((node) => node.container);
+    /**
+     * 容器的嵌套深度（沿 containerId 上溯）；排序用——最深容器先包裹，
+     * 外层容器才能拿到已定的内层包围盒。
+     * @param {object} node 容器节点
+     * @returns {number} 嵌套深度（顶层容器为 1）
+     */
     const depthOf = (node) => {
       let depth = 0;
       let cur = node;
