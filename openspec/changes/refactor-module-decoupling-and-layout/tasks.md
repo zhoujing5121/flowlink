@@ -164,7 +164,8 @@
 
 ## 5. CSS：走读、合并、删除、按域拆分
 
-- [ ] 5.1 走读报告：静态分析（重复声明、永远被覆盖的声明、疑似无用选择器、跨域覆盖关系）加人工复核，产出三份清单——可合并或删除、疑似无用（待确认）、跨域覆盖约束。验证：清单交用户过目并确认删除范围后才继续。
+- [x] 5.1 走读报告：静态分析（重复声明、永远被覆盖的声明、疑似无用选择器、跨域覆盖关系）加人工复核，产出三份清单——可合并或删除、疑似无用（待确认）、跨域覆盖约束。验证：清单交用户过目并确认删除范围后才继续。
+  - 执行记录（2026-12-06）：报告在 `css-walkthrough.md`（本 change 目录）。静态分析脚本（%TEMP%/flowlink-analysis/css-walk/，不入库）解析 app.css 8466 行 / 1179 条规则，类名候选经全仓字面量检索 + 人工复核：动态拼接类（status-*/result-* 12 个）剔除；"step-/group-/reference-/recording-" 前缀拼接证实为数据 id 非 CSS 类；整节零命中抽验（reference-files.js 无 DOM 构建、#captureControlHost 只清空不填充）。三份清单：①可合并或删除——重复选择器 155 组（75 组早声明被完全覆盖：17 同值纯冗余 + 58 异值恒被覆盖，删除可证明等价；80 组可并入最后一次出现）、规则内重复属性 0、未用 :root 变量 1（--text-placeholder）；②疑似无用 58 类按簇归组（旧原生流程图、Instruction type-picker 整节、automation-rate/auto-badge、旧录制引导、capture-control 簇、reference 旧文件呈现等）；③跨域覆盖约束——状态类跨域驱动 7 组（drawer.ai-open、recording-layout.is-test/is-recording、process-active/reference-active、has-visible-ai-dock、#designPanel 锚定录制工具栏）、!important 22 声明（含 body .btn 六连 hammer 与 .recording-layout[hidden] 结构性根因）、vendor 顺序约束（replayer-wrapper 两条靠 specificity、renderer-vendor.css 保持最后加载、rrweb-player-* 实为渲染层自建 DOM 勿误归 vendor）。清单已交用户，删除范围确认后进 5.2。
 - [ ] 5.2 合并与删除：执行确认后的清单（只做可证明等价的合并，不搬动保留声明的位置），每批修改后跑计算样式快照对等。验证：全部界面状态的快照与基线一致，出现的差异都能对应到被删除规则的预期消失且经用户确认；真机抽查列表页、Design 各页签、对话框。
 - [ ] 5.3 按域拆分：基础样式 → `renderer/styles/app.css`；业务样式 → 各域目录（文件名与目录同名）；`index.html` 的 `<link>` 顺序按覆盖约束排序；残留的跨域覆盖放入最后加载的 `styles/overrides.css`。验证：快照对等；`<link>` 顺序满足走读得出的覆盖约束；每个业务域目录都有对应样式文件。
 - [ ] 5.4 收尾验证：`npm run build` + `npx tsc --noEmit` + `npm run lint` + `npm test` 全绿。真机视觉走查：列表页、Profile、Design 六个页签、AI 面板开与关、各对话框、Test 运行态、Record 回放、泳道与流程图切换、窗口缩放与最大化。停点：用户提交。
