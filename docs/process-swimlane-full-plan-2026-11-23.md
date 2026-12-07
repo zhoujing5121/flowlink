@@ -1,4 +1,5 @@
 # Process 泳道可编辑化 · Full Plan（完整档）
+> **状态说明（2026-12-07）**：本档为未实施的方案文档（三档均未落地）。其依赖的**结构前提已由** OpenSpec change `refactor-module-decoupling-and-layout` 提供——画布引擎适配层在 `renderer/panels/process/canvas/`，纯数据推导在 `renderer/panels/process/graph/`。文中 `renderer/app.js`、`renderer/flow-graph.js`、`src/*` 及行号均为 2026-11-23 写作时的旧布局基准，行号已失效、函数名仍可检索，现位置见 `docs/response-map.md` 文首映射表。
 
 > 2026-11-23 定稿。三档终态方案之一（Lite / Standard / Full 三选一，**非阶段**）。
 > 本档定位：原 A + B 两计划与真并行执行合并的终极方案——Workflow（扁平 steps + 显式边）/ Process Definition（Activity/Task/Role/TouchPoint 业务结构）/ View（布局）三层解耦；**group 树一步拆解**；Fork/Join 真并行执行；B 的全部增强并入。约 9.5–12.5 周（各阶段估时加总，见 §7；画布选型继续用 X6 3.x，改用其内置编辑插件，见 §11）。

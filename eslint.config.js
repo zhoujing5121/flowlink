@@ -39,7 +39,7 @@ export default [
       "node_modules/**",
       "dist/**",
       "release/**",
-      "ui_prototype/**",
+      "docs/design/ui-prototype/**",
       "docs/**",
       "openspec/**",
       "scratch-css-snapshot/**",

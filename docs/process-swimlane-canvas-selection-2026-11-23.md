@@ -1,4 +1,5 @@
 # Process 泳道画布技术选型对比（2026-11-23）
+> **状态说明（2026-12-07）**：本档为未实施的方案文档（三档均未落地）。其依赖的**结构前提已由** OpenSpec change `refactor-module-decoupling-and-layout` 提供——画布引擎适配层在 `renderer/panels/process/canvas/`，纯数据推导在 `renderer/panels/process/graph/`。文中 `renderer/app.js`、`renderer/flow-graph.js`、`src/*` 及行号均为 2026-11-23 写作时的旧布局基准，行号已失效、函数名仍可检索，现位置见 `docs/response-map.md` 文首映射表。
 
 > 适用范围：Lite / Standard / Full 三档共同的「画布引擎」决策（[Lite](process-swimlane-lite-plan-2026-11-23.md) / [Standard](process-swimlane-standard-plan-2026-11-23.md) / [Full](process-swimlane-full-plan-2026-11-23.md)）。
 > 起因：三档计划原文均为「X6 + 自定义开发」，希望评估是否有成熟开源产品可以「部分自定义」替代，以提高质量、缩短周期。

@@ -1,4 +1,5 @@
 # Process 泳道可编辑化 · Lite Plan（轻量档）
+> **状态说明（2026-12-07）**：本档为未实施的方案文档（三档均未落地）。其依赖的**结构前提已由** OpenSpec change `refactor-module-decoupling-and-layout` 提供——画布引擎适配层在 `renderer/panels/process/canvas/`，纯数据推导在 `renderer/panels/process/graph/`。文中 `renderer/app.js`、`renderer/flow-graph.js`、`src/*` 及行号均为 2026-11-23 写作时的旧布局基准，行号已失效、函数名仍可检索，现位置见 `docs/response-map.md` 文首映射表。
 
 > 2026-11-23 定稿。三档终态方案之一（Lite / Standard / Full 三选一，**非阶段**）。
 > 本档定位：在现有 group 树与推导层上以最小改动交付「泳道可编辑」的核心可用子集，约 1–1.5 周。

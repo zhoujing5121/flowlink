@@ -1,5 +1,11 @@
 # FlowLink 下一阶段架构重构提案：Workflow IR、Process Studio 与语音交互
 
+> **归档说明（2026-12-07）**：本文从 `docs/architecture-refactor-roadmap-2026-11.md` 移入归档。
+> 其**目录/模块结构建议**（§7 文件演进、§9 目录演进）已由 OpenSpec change
+> `refactor-module-decoupling-and-layout` 实施并取代（现状见 `AGENTS.md` 的目录表与依赖方向）；
+> 其**功能路线图部分**（Workflow IR、Process Studio 深化、语音交互等能力提案）仍是路线图，未实施。
+> 本文其余内容为历史评估，不再随代码更新。
+
 > 文档类型：架构评估与实施路线图  
 > 基线：GitHub `master`，2026-11-17（本次检查时的仓库版本）  
 > 适用范围：FlowLink Electron 桌面端、Recorder、Schema/IR、Resolver、Executor、Pi Agent、Process UI  

@@ -1,4 +1,5 @@
 # Process 泳道可编辑化 · Standard Plan（标准档）
+> **状态说明（2026-12-07）**：本档为未实施的方案文档（三档均未落地）。其依赖的**结构前提已由** OpenSpec change `refactor-module-decoupling-and-layout` 提供——画布引擎适配层在 `renderer/panels/process/canvas/`，纯数据推导在 `renderer/panels/process/graph/`。文中 `renderer/app.js`、`renderer/flow-graph.js`、`src/*` 及行号均为 2026-11-23 写作时的旧布局基准，行号已失效、函数名仍可检索，现位置见 `docs/response-map.md` 文首映射表。
 
 > 2026-11-23 定稿。三档终态方案之一（Lite / Standard / Full 三选一，**非阶段**）。
 > 本档定位：原 A/B 计划的修正版——统一写入路径 + lanes 主数据 + 显式连线 UI（映射到现有顺序+条件执行模型）+ Object = Reference 投影。**group 树保留**（分组与执行语义仍归树，泳道归属归主数据），不拆树、不动执行器。约 4.5–6 周（各阶段估时加总，见 §5；画布选型继续用 X6 3.x，改用其内置编辑插件，见 §9）。
