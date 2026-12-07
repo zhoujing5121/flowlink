@@ -17,26 +17,32 @@
 
 ### 1a. 同选择器重复规则
 
-同选择器文本在文件中出现 ≥2 次的共 **155 组**。其中 **39 组**存在"早规则
-的全部属性被其后某条同选择器规则完全覆盖"且**两侧处于同一 @media 上下文**
+同选择器文本在文件中出现 ≥2 次的共 **155 组**。其中 **31 组**存在"早规则的
+全部属性被其后某条同选择器规则完全覆盖"且**两侧处于同一 @media 上下文**
 （含同条件的不同块——同条件命中时按源序后者恒胜）——删除早声明可证明
 等价：
 
-- **7 组值完全相同**（纯冗余重复，直接删）；
-- **32 组值不同但被覆盖**（删早声明等于保持既有级联结果）。
+- **8 组值完全相同**（纯冗余重复，直接删）；
+- **23 组值不同但被覆盖**（删早声明等于保持既有级联结果）。
 
-完整 39 条见附录 A（行号 `早→晚`）。典型分层：`.drawer.ai-open .recording-layout`、
+完整 31 条见附录 A（行号为批 A 前坐标，`早→晚`）。典型分层：`.drawer.ai-open`、
 `#profilePanel .profile-basic-grid`、`.assistant-composer`——多为设计迭代层层
 叠加的产物。
 
-**修正（2026-12-07，5.2 执行前复核发现）**：初版按扁平解析记 75 组（17 同值
-+ 58 被覆盖），二次核对发现其中 **36 组的两侧规则分属不同 @media 条件**
-（如 1055px 内 vs 根作用域）——媒体查询内外的同选择器不是覆盖关系，初版
-误判，已从附录与 5.2 执行范围剔除，有效集以本版为准。
+**修正（2026-12-07，5.2 执行前二次复核）**：本报告初版记 75 组，其一版修正
+记 39 组；两者都以 refine 阶段的**行号**为对齐依据，而该行号存在系统性漂移
+（如 `.nav-bottom` 晚规则记为 6662、真身在 6679），导致交叉误判——既把
+`.nav-bottom`、`.assistant-steps`、`#profilePanel .profile-basic-grid` 的一对等
+真覆盖误标为跨媒体剔除，又把 8 组实际跨 @media 的配对误列为可删。5.2 执行
+时改用**字符级坐标 + 规则体逐属性比对**重算（@keyframes 帧排除、媒体归属
+按块范围严格内含），权威清单 31 组；逐对经规则原文复核（`.query`、
+`.design-body`、`.drawer.ai-open .recording-layout` 系列等旧 39 项实为跨媒体，
+权威清单正确剔除）。有效集以本版附录 A 为准。
 
-其余 **116 组**重复选择器的各次出现属性集不完全重叠（例如 hover 态在后面
-补一条同选择器），属于"可合并"候选：按 5.2 的约束（只做可证明等价的合并、
-不搬动保留声明的位置）并入最后一次出现即可。
+其余 **124 组**重复选择器的各次出现属性集不完全重叠（例如 hover 态在后面
+补一条同选择器），属于"可合并"候选：合并需把声明并到最后一次出现处，
+级联位置改变，**不属于可证明等价**——5.2 不做（约束"只做可证明等价的
+合并"），5.3 拆分时靠 `<link>` 顺序保持。
 
 规则内重复属性：0 条。
 
@@ -123,54 +129,47 @@
 | 指标 | 值 |
 | --- | --- |
 | 规则总数 / 行数 | 1179 / 8466 |
-| 重复选择器组 | 155（其中 39 组早声明被完全覆盖：7 同值 + 32 异值；36 组跨 @media 上下文剔除，见 1a 修正） |
+| 重复选择器组 | 155（其中 31 组早声明被完全覆盖：8 同值 + 23 异值，字符级权威清单见附录 A） |
 | 疑似无用类 | 61（另有 9 个动态类经排查剔除） |
 | 未使用 `:root` 变量 | 1（`--text-placeholder`） |
 | `!important` | 22 处声明 / 12 条规则 |
 | vendor 生成 DOM 的覆盖规则 | 2 条（specificity 保证，顺序无关） |
 
-## 附录 A：完全被覆盖的早声明（39 条，同 @media 上下文内）
+## 附录 A：完全被覆盖的早声明（31 条，同 @media 上下文内，字符级权威清单）
 
 `SAME` = 后声明值完全相同（纯冗余）；`OVR` = 被后声明覆盖（后值生效）。
+行号为批 A（死类删除）前的文件坐标；实际删除按字符坐标定位，与行号无关。
 
 ```
-OVR  165→1225   .nav-toggle:hover  [background]
-OVR  235→1252   .expanded .nav-item  [padding,gap]
-OVR  402→1202   .btn:active:not(:disabled)  [background,border-color]
-OVR  424→1207   .btn:disabled  [background,border-color,color]
-OVR  660→7152   .page-word  [margin]
-SAME 872→1291   .form-section + .form-section  [margin-top]
-SAME 876→1295   .form-section h3  [font-size,line-height,font-weight,margin]
-SAME 895→1311   .field.full  [grid-column]
-OVR  899→1315   .field-label  [font-size,line-height,font-weight,margin-bottom,color]
-OVR  1116→1419  .query  [gap]
-OVR  1467→1843  .design-body  [overflow]
+OVR  163→1225   .nav-toggle:hover  [background]
+OVR  215→6677   .nav-bottom  [height,flex]
+OVR  233→1252   .expanded .nav-item  [padding,gap]
+OVR  400→1202   .btn:active:not(:disabled)  [background,border-color]
+OVR  422→1207   .btn:disabled  [background,border-color,color]
+OVR  658→7167   .page-word  [margin]
+SAME 870→1291   .form-section + .form-section  [margin-top]
+SAME 874→1295   .form-section h3  [font-size,line-height,font-weight,margin]
+SAME 893→1311   .field.full  [grid-column]
+OVR  897→1315   .field-label  [font-size,line-height,font-weight,margin-bottom,color]
 OVR  1956→3537  .summary-tabs .tab[aria-selected="true"]:after  [bottom,left,right,height]
-OVR  2350→2610  .recording-layout  [grid-template-columns,gap]
 OVR  2389→3424  .recording-items:empty  [border,background]
 SAME 2414→3537  .summary-tabs .tab[aria-selected="true"]:after  [bottom,height]
-OVR  3018→8173  .reference-table .reference-name-column  [width]
-OVR  3022→8197  .reference-table .reference-value-column  [width]
-OVR  3026→3231  .reference-table .reference-actions-column  [width]
-OVR  3026→8201  .reference-table .reference-actions-column  [width]
-SAME 3231→8201  .reference-table .reference-actions-column  [width]
-OVR  4958→7101  #designPanel .summary-tabs .tab[aria-selected="true"]:after  [left,right]
-SAME 4967→7112  #designPanel .summary-result-content.process-active  [padding]
-OVR  5690→6204  .drawer.ai-open .recording-layout  [grid-template-columns,grid-template-rows,height,min-height]
-OVR  5697→5944  .drawer.ai-open .design-body  [overflow]
-OVR  5789→6174  .assistant-composer textarea::placeholder  [color,opacity]
-OVR  5822→6215  .drawer.ai-open .workspace-splitter  [display]
-OVR  5826→6204  .drawer.ai-open .recording-layout  [gap]
-OVR  5832→6130  .assistant-composer  [padding]
-OVR  5836→6156  .assistant-input-box  [padding]
-OVR  6339→6390  .assistant-group-options > button:hover  [color]
-OVR  6343→6399  .assistant-group-options > button:focus-visible  [outline,outline-offset]
-OVR  6550→7080  .flow-enabled.deactive .flow-status-dot  [background]
-OVR  6570→7052  #profilePanel .profile-basic-grid  [gap]
-OVR  6574→6644  #profilePanel .profile-service-field  [max-width]
-OVR  6574→6727  #profilePanel .profile-service-field  [max-width]
-SAME 6644→6727  #profilePanel .profile-service-field  [max-width]
-OVR  6746→7070  .required-marker  [color]
-OVR  7225→7635  #query .query-expand:disabled  [color,background,border-color]
-OVR  7428→7552  #query #categoryField  [grid-column]
+OVR  3018→8192  .reference-table .reference-name-column  [width]
+OVR  3022→8216  .reference-table .reference-value-column  [width]
+OVR  3026→8220  .reference-table .reference-actions-column  [width]
+OVR  4971→7116  #designPanel .summary-tabs .tab[aria-selected="true"]:after  [left,right]
+SAME 4980→7127  #designPanel .summary-result-content.process-active  [padding]
+SAME 5470→8188  .reference-table .reference-check-column  [width]
+OVR  5557→5865  .assistant-steps  [flex,min-height,overflow-y,padding]
+SAME 5736→5847  .assistant-composer  [padding]（@media max-width 671px 内）
+OVR  5803→6189  .assistant-composer textarea::placeholder  [color,opacity]
+SAME 5925→6261  .assistant-step  [padding-top,padding-bottom,font-size,line-height,min-height]（@media max-height 780px 内）
+OVR  6354→6405  .assistant-group-options > button:hover  [color]
+OVR  6358→6414  .assistant-group-options > button:focus-visible  [outline,outline-offset]
+OVR  6565→7095  .flow-enabled.deactive .flow-status-dot  [background]
+OVR  6584→7067  #profilePanel .profile-basic-grid  [gap]
+OVR  6589→6741  #profilePanel .profile-service-field  [max-width]
+OVR  6761→7085  .required-marker  [color]
+OVR  7067→7290  #profilePanel .profile-basic-grid  [gap]
+OVR  7240→7650  #query .query-expand:disabled  [color,background,border-color]
 ```
