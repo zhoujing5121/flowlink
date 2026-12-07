@@ -17,19 +17,24 @@
 
 ### 1a. 同选择器重复规则
 
-同选择器文本在文件中出现 ≥2 次的共 **155 组**。其中 **75 组**存在"早规则
-的全部属性被其后某条同选择器规则完全覆盖"——同选择器同 specificity 下
-后者恒胜，删除早声明可证明等价：
+同选择器文本在文件中出现 ≥2 次的共 **155 组**。其中 **39 组**存在"早规则
+的全部属性被其后某条同选择器规则完全覆盖"且**两侧处于同一 @media 上下文**
+（含同条件的不同块——同条件命中时按源序后者恒胜）——删除早声明可证明
+等价：
 
-- **17 组值完全相同**（纯冗余重复，直接删）；
-- **58 组值不同但被覆盖**（删早声明等于保持既有级联结果）。
+- **7 组值完全相同**（纯冗余重复，直接删）；
+- **32 组值不同但被覆盖**（删早声明等于保持既有级联结果）。
 
-完整 75 条见附录 A（行号 `早→晚`）。典型分层：`.assistant-steps`（4 次）、
-`.field.full`（3 次）、`.query`（4 次）、`#profilePanel .profile-basic-grid`（3 次）、
-`.summary-tabs .tab[aria-selected="true"]:after`（3 次）——多为设计迭代层层叠加
-的产物。
+完整 39 条见附录 A（行号 `早→晚`）。典型分层：`.drawer.ai-open .recording-layout`、
+`#profilePanel .profile-basic-grid`、`.assistant-composer`——多为设计迭代层层
+叠加的产物。
 
-其余 **80 组**重复选择器的各次出现属性集不完全重叠（例如 hover 态在后面
+**修正（2026-12-07，5.2 执行前复核发现）**：初版按扁平解析记 75 组（17 同值
++ 58 被覆盖），二次核对发现其中 **36 组的两侧规则分属不同 @media 条件**
+（如 1055px 内 vs 根作用域）——媒体查询内外的同选择器不是覆盖关系，初版
+误判，已从附录与 5.2 执行范围剔除，有效集以本版为准。
+
+其余 **116 组**重复选择器的各次出现属性集不完全重叠（例如 hover 态在后面
 补一条同选择器），属于"可合并"候选：按 5.2 的约束（只做可证明等价的合并、
 不搬动保留声明的位置）并入最后一次出现即可。
 
@@ -118,86 +123,50 @@
 | 指标 | 值 |
 | --- | --- |
 | 规则总数 / 行数 | 1179 / 8466 |
-| 重复选择器组 | 155（其中 75 组早声明被完全覆盖：17 同值 + 58 异值） |
+| 重复选择器组 | 155（其中 39 组早声明被完全覆盖：7 同值 + 32 异值；36 组跨 @media 上下文剔除，见 1a 修正） |
 | 疑似无用类 | 58（另有 12 个动态类经排查剔除） |
 | 未使用 `:root` 变量 | 1（`--text-placeholder`） |
 | `!important` | 22 处声明 / 12 条规则 |
 | vendor 生成 DOM 的覆盖规则 | 2 条（specificity 保证，顺序无关） |
 
-## 附录 A：完全被覆盖的早声明（75 条）
+## 附录 A：完全被覆盖的早声明（39 条，同 @media 上下文内）
 
 `SAME` = 后声明值完全相同（纯冗余）；`OVR` = 被后声明覆盖（后值生效）。
 
 ```
-SAME 1008→1444  .query  [flex-wrap]
-OVR  1008→1419  .query  [gap]
 OVR  165→1225   .nav-toggle:hover  [background]
-OVR  217→6662   .nav-bottom  [height,flex]
 OVR  235→1252   .expanded .nav-item  [padding,gap]
 OVR  402→1202   .btn:active:not(:disabled)  [background,border-color]
 OVR  424→1207   .btn:disabled  [background,border-color,color]
 OVR  660→7152   .page-word  [margin]
 SAME 872→1291   .form-section + .form-section  [margin-top]
 SAME 876→1295   .form-section h3  [font-size,line-height,font-weight,margin]
-OVR  895→1024   .field.full  [grid-column]
 SAME 895→1311   .field.full  [grid-column]
-OVR  895→1438   .field.full  [grid-column]
-OVR  1024→1311  .field.full  [grid-column]
-SAME 1024→1438  .field.full  [grid-column]
-OVR  1311→1438  .field.full  [grid-column]
 OVR  899→1315   .field-label  [font-size,line-height,font-weight,margin-bottom,color]
-OVR  1012→1424  .query-fields  [flex-basis]
-OVR  1424→1449  .query-fields  [flex-basis]
-SAME 1012→1449  .query-fields  [flex-basis]
-OVR  1020→1304  .form-grid  [grid-template-columns]
-SAME 1020→1434  .form-grid  [grid-template-columns]
-SAME 1083→1213  .drawer-footer .btn  [width,min-width]
 OVR  1116→1419  .query  [gap]
 OVR  1467→1843  .design-body  [overflow]
-OVR  1884→2282  .recording-actions  [padding]
-SAME 1864→2394  .recording-guide h3  [margin-bottom]
+OVR  1956→3537  .summary-tabs .tab[aria-selected="true"]:after  [bottom,left,right,height]
 OVR  2350→2610  .recording-layout  [grid-template-columns,gap]
 OVR  2389→3424  .recording-items:empty  [border,background]
-OVR  1956→3537  .summary-tabs .tab[aria-selected="true"]:after  [bottom,left,right,height]
 SAME 2414→3537  .summary-tabs .tab[aria-selected="true"]:after  [bottom,height]
-OVR  2663→2852  .process-map-terminal.right-end  [margin-left]
 OVR  3018→8173  .reference-table .reference-name-column  [width]
-OVR  3022→3235  .reference-table .reference-value-column  [width]
 OVR  3022→8197  .reference-table .reference-value-column  [width]
-OVR  3235→8197  .reference-table .reference-value-column  [width]
 OVR  3026→3231  .reference-table .reference-actions-column  [width]
 OVR  3026→8201  .reference-table .reference-actions-column  [width]
 SAME 3231→8201  .reference-table .reference-actions-column  [width]
-OVR  3075→3245  .reference-table td.reference-action-cell  [padding]
 OVR  4958→7101  #designPanel .summary-tabs .tab[aria-selected="true"]:after  [left,right]
 SAME 4967→7112  #designPanel .summary-result-content.process-active  [padding]
-SAME 5457→8169  .reference-table .reference-check-column  [width]
-OVR  5686→5707  .drawer.ai-open  [--assistant-width]
-OVR  5543→5852  .assistant-steps  [flex,min-height,overflow-y,padding]
-OVR  5718→5852  .assistant-steps  [padding]
-OVR  5718→6001  .assistant-steps  [padding]
-OVR  5846→5852  .assistant-steps  [min-height]
-SAME 6239→6257  .assistant-steps  [padding-top]
-OVR  5726→5867  .assistant-step  [gap,padding,font-size,line-height]
-OVR  5726→6109  .assistant-step  [gap,padding,font-size,line-height]
-SAME 5910→6245  .assistant-step  [padding-top,padding-bottom,font-size,line-height,min-height]
-OVR  5722→5750  .assistant-composer  [padding]
-SAME 5722→5832  .assistant-composer  [padding]
-OVR  5722→6130  .assistant-composer  [padding]
-OVR  5832→6130  .assistant-composer  [padding]
 OVR  5690→6204  .drawer.ai-open .recording-layout  [grid-template-columns,grid-template-rows,height,min-height]
-OVR  5826→6204  .drawer.ai-open .recording-layout  [gap]
 OVR  5697→5944  .drawer.ai-open .design-body  [overflow]
-OVR  5701→6219  .drawer.ai-open .recording-browser  [min-height]
-OVR  5836→6156  .assistant-input-box  [padding]
 OVR  5789→6174  .assistant-composer textarea::placeholder  [color,opacity]
 OVR  5822→6215  .drawer.ai-open .workspace-splitter  [display]
+OVR  5826→6204  .drawer.ai-open .recording-layout  [gap]
+OVR  5832→6130  .assistant-composer  [padding]
+OVR  5836→6156  .assistant-input-box  [padding]
 OVR  6339→6390  .assistant-group-options > button:hover  [color]
 OVR  6343→6399  .assistant-group-options > button:focus-visible  [outline,outline-offset]
 OVR  6550→7080  .flow-enabled.deactive .flow-status-dot  [background]
 OVR  6570→7052  #profilePanel .profile-basic-grid  [gap]
-OVR  6570→7276  #profilePanel .profile-basic-grid  [gap]
-OVR  7052→7276  #profilePanel .profile-basic-grid  [gap]
 OVR  6574→6644  #profilePanel .profile-service-field  [max-width]
 OVR  6574→6727  #profilePanel .profile-service-field  [max-width]
 SAME 6644→6727  #profilePanel .profile-service-field  [max-width]
