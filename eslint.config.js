@@ -9,7 +9,7 @@ import babelParser from "@babel/eslint-parser";
 // 赋给具名常量的函数表达式/箭头函数。行内匿名回调不要求。
 const jsdocExistence = {
   "jsdoc/require-jsdoc": [
-    "warn",
+    "error",
     {
       contexts: [
         "FunctionDeclaration",
@@ -26,10 +26,10 @@ const jsdocExistence = {
 // 渲染层 JS 额外强制类型标签（D12）。
 const jsdocWithTypes = {
   ...jsdocExistence,
-  "jsdoc/require-param": "warn",
-  "jsdoc/require-param-type": "warn",
-  "jsdoc/require-returns": "warn",
-  "jsdoc/require-returns-type": "warn",
+  "jsdoc/require-param": "error",
+  "jsdoc/require-param-type": "error",
+  "jsdoc/require-returns": "error",
+  "jsdoc/require-returns-type": "error",
 };
 
 

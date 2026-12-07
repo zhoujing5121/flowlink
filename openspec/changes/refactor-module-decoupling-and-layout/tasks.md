@@ -175,7 +175,8 @@
 
 ## 6. 收尾
 
-- [ ] 6.1 JSDoc 预算归零：`lint-budget.json` 归零，jsdoc 规则由 `warn` 改为 `error`，移除预算脚本与预算文件。验证：`npm run lint` 零警告零错误；临时删掉任一 JSDoc 后 lint 失败。
+- [x] 6.1 JSDoc 预算归零：`lint-budget.json` 归零，jsdoc 规则由 `warn` 改为 `error`，移除预算脚本与预算文件。验证：`npm run lint` 零警告零错误；临时删掉任一 JSDoc 后 lint 失败。
+  - 执行记录（2026-12-07）：预算 0（4.13 达成）后收口——`eslint.config.js` 五条 jsdoc 规则（require-jsdoc、require-param、require-param-type、require-returns、require-returns-type）由 `warn` 改 `error`；`package.json` 的 lint 脚本由 `node scripts/lint-budget.mjs` 改为 `eslint .`（直连 ESLint，flat config）；`scripts/lint-budget.mjs` 与 `lint-budget.json` 删除（脚本的 legacy-global 清单精确性校验段已在 4.12/4.15 随过渡期放行剥离，本次移除的是余下的纯预算职责）。验证：`npm run lint` 零输出零问题（exit 0）；负向验证——临时摘除 metric-panel.js 中 `metricPreference` 的 JSDoc 后 `eslint` 报 `jsdoc/require-jsdoc` error、exit 1，还原后工作区无残留。AGENTS.md 的 Validation 命令（`npm run lint`）接口不变；design.md 棘轮条款（归零后转 error、脚本移除）与本次动作一致。
 - [ ] 6.2 文档更新：按 design D16 更新 `AGENTS.md`（目录表、新增模块查找规则、依赖方向、Start here、Implementation patterns、OpenSpec 校验命令写法）、`CONTRIBUTING.md`、`README.md`、`README-zh.md`、`docs/architecture.md`、`docs/technical-architecture.md`、`docs/response-map.md`、`CHANGELOG.md`。验证：文档中出现的源码路径在仓库里全部存在；README 的目录树与实际一致；`AGENTS.md` 里的校验命令可实际运行。
 - [ ] 6.3 文档归位与归档：`Pi integration configuration.md` → `docs/pi-configuration.md`；`ui_prototype/` → `docs/design/ui-prototype/`；`docs/architecture-refactor-roadmap-2026-11.md` → `docs/archive/` 并写归档说明；泳道三档计划与画布选型文档加状态说明并更新路径引用。验证：移动在 `git status` 中显示为 rename；仓库根目录只剩运行时、构建与管理所需条目；被改动文档内的相对链接有效。
 - [ ] 6.4 打包验证：`npm run package`。验证：打包产物可启动，并在打包形态下录制与回放各跑一次（`capture.js`、rrweb 注入、vendor 脚本、`config/` 读取均正常）。
