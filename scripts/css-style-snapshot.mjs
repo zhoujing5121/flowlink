@@ -269,9 +269,10 @@ async function cmdCompare(dirA, dirB) {
 			continue;
 		}
 		const b = JSON.parse(readFileSync(bFile, "utf8"));
-		// <script> 元素没有可视样式，其数量随渲染层模块拆分变化，不参与比对——
-		// 这样第 0 阶段生成的基线在第 4 阶段（index.html 增加模块脚本）之后仍然可用。
-		const isScriptElement = (element) => /^html>body>script\b/.test(element.p);
+		// <script> / <link> 元素没有可视样式，其数量随渲染层模块拆分与样式表
+		// 拆分变化，不参与比对——这样第 0 阶段生成的基线在第 4/5 阶段（index.html
+		// 增加模块脚本、app.css 拆分为按域样式表）之后仍然可用。
+		const isScriptElement = (element) => /^html>body>script\b/.test(element.p) || /^html>head>link\b/.test(element.p);
 		const aElements = a.elements.filter((e) => !isScriptElement(e));
 		const bElements = b.elements.filter((e) => !isScriptElement(e));
 		const diffs = [];

@@ -1,0 +1,529 @@
+/* reference 域样式（自 app.css 按规则原文搬运，级联顺序见 change 的 5.3 记录） */
+
+.reference-management {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.reference-table-wrap {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+
+.reference-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+  font-family: inherit;
+  color: #101416;
+}
+
+.reference-table th {
+  height: 48px;
+  padding: 0 16px;
+  background: #eff1f2;
+  border: 0;
+  border-bottom: 1px solid #d7dee7;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 700;
+  vertical-align: middle;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.reference-table td {
+  height: 56px;
+  padding: 0 16px;
+  background: #fff;
+  border: 0;
+  border-bottom: 1px solid #d7dee7;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.reference-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: inherit;
+  text-decoration: none;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+}
+
+.reference-name:hover {
+  color: #00884A;
+  text-decoration: underline;
+}
+
+.reference-table td.reference-action-cell {
+  padding: 0 16px;
+}
+
+.reference-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.reference-row-actions .icon-button {
+  width: 48px;
+  min-width: 48px;
+  height: 48px;
+  color: #838b92;
+}
+
+.reference-row-actions .icon-button:hover {
+  color: #00884A;
+}
+
+.reference-row-actions .icon-button svg {
+  width: 24px;
+  height: 24px;
+}
+
+.reference-footer {
+  display: flex;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  padding-top: 16px;
+}
+
+.reference-footer .btn {
+  width: 128px;
+  min-width: 128px;
+  height: 48px;
+  padding: 0 16px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  letter-spacing: normal;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.reference-footer .btn svg,
+.reference-dialog-actions .btn svg {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.reference-footer #referenceStatus {
+  flex: 1;
+  align-self: center;
+  min-width: 0;
+  color: #b54708;
+  font-size: 13px;
+}
+
+.reference-dialog {
+  width: 720px;
+  max-width: calc(100vw - 48px);
+  max-height: 90vh;
+  overflow: auto;
+  padding: 24px;
+  border: 0;
+  background: #fff;
+  color: #101416;
+  box-shadow: 0 8px 24px #0004;
+}
+
+.reference-dialog::backdrop {
+  background: #0005;
+}
+
+.reference-dialog h2 {
+  margin: 0 0 16px;
+  font-size: 20px;
+  line-height: 28px;
+}
+
+.reference-dialog p {
+  margin: 0 0 24px;
+}
+
+.reference-editor {
+  display: grid;
+  gap: 16px;
+}
+
+.reference-editor label {
+  display: grid;
+  gap: 8px;
+}
+
+.reference-editor input,
+.reference-editor select {
+  width: 100%;
+  height: 44px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid #aeb7bf;
+  background: #fff;
+  color: #101416;
+  font: inherit;
+}
+
+.reference-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 671px) {
+    .reference-table .reference-actions-column {
+      width: 112px;
+    }
+    .reference-table .reference-value-column {
+      width: 24%;
+    }
+    .reference-table th,
+    .reference-table td {
+      padding-left: 8px;
+      padding-right: 8px;
+    }
+    .reference-table td.reference-action-cell {
+      padding: 0 8px;
+    }
+    .reference-row-actions {
+      gap: 0;
+    }
+
+}
+
+.reference-footer {
+  gap: 8px;
+}
+
+/* Reference selection uses the existing checkbox style and table geometry. */
+
+.reference-table .reference-check-cell {
+  padding: 0 16px;
+}
+
+.reference-check-cell .recording-check {
+  display: block;
+}
+
+.reference-check-cell .recording-check:indeterminate {
+  background: #00884A;
+  border-color: #00884A;
+}
+
+.reference-check-cell .recording-check:indeterminate:after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 7px;
+  width: 10px;
+  height: 0;
+  border: 0;
+  border-bottom: 2px solid #fff;
+  transform: none;
+}
+
+/* ---------- Reference（simplify-reference-rules 终版）：列 / 闸门清单 / 对象编辑器 / 附件控件 ---------- */
+
+.reference-table {
+  min-width: 1400px;
+}
+
+.reference-table .reference-check-column {
+  width: 56px;
+}
+
+.reference-table .reference-name-column {
+  width: 16%;
+}
+
+.reference-table .reference-type-column {
+  width: 110px;
+}
+
+.reference-table .reference-locator-column {
+  width: 15%;
+}
+
+.reference-table .reference-required-column {
+  width: 110px;
+}
+
+.reference-table .reference-validation-column {
+  width: 17%;
+}
+
+.reference-table .reference-activities-column {
+  width: 13%;
+}
+
+.reference-table .reference-value-column {
+  width: 13%;
+}
+
+.reference-table .reference-actions-column {
+  width: 112px;
+}
+
+.reference-table td[data-slot="required"],
+.reference-table td[data-slot="type"],
+.reference-table td[data-slot="value"] {
+  color: #4c565f;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+}
+
+/* 规则列：单行截断 + 悬停全文（title 由 JS 设置） */
+.reference-table td[data-slot="validation"],
+.reference-table td[data-slot="locator"] {
+  color: #4c565f;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  max-width: 0;
+}
+
+/* 活动列：每个已选活动一行徽片（行间间隔） */
+.reference-table td[data-slot="activities"] {
+  font-size: 13px;
+  vertical-align: middle;
+}
+
+.reference-activity-chips {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 6px 0;
+}
+
+.reference-activity-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 10px;
+  border: 1px solid #c6cfd6;
+  border-radius: 10px;
+  background: #f6f8f9;
+  color: #101416;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.reference-activity-chip:hover {
+  border-color: #00884a;
+  color: #00884a;
+}
+
+.reference-activity-whole {
+  color: #4c565f;
+  font-size: 13px;
+}
+
+.reference-row-invalid {
+  background: #fdf3f2;
+}
+
+.reference-row-invalid > td {
+  background: #fdf3f2;
+}
+
+.reference-row-invalid .reference-name {
+  color: #b3261e;
+  font-weight: 700;
+}
+
+.reference-gate-issues {
+  flex: 0 0 auto;
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border: 1px solid #f0c2bd;
+  border-radius: 8px;
+  background: #fdf3f2;
+  color: #8c1d18;
+}
+
+.reference-gate-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.reference-gate-issues ul {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+
+.reference-gate-issues li {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.reference-object-editor {
+  display: grid;
+  gap: 12px;
+  min-width: min(560px, calc(100vw - 64px));
+}
+
+.reference-object-editor .reference-section-title {
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #4c565f;
+}
+
+.reference-basic-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px 16px;
+}
+
+.reference-basic-grid .reference-basic-full {
+  grid-column: 1 / -1;
+}
+
+/* 勾选框与文字同行：label.reference-* 特异度需压过 .reference-editor label 的 grid */
+label.reference-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reference-editor label.reference-inline-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  flex: 0 0 auto;
+}
+
+.reference-activities-editor {
+  border: 1px solid #d7dee7;
+  border-radius: 8px;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.reference-activities-editor legend {
+  padding: 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #4c565f;
+}
+
+.reference-object-editor textarea {
+  width: 100%;
+  min-height: 96px;
+  padding: 6px 10px;
+  border: 1px solid #c6cfd6;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+label.reference-activity-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reference-editor label.reference-activity-option input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  flex: 0 0 auto;
+}
+
+.reference-activity-note {
+  margin: 0;
+  color: #4c565f;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* 值栏上传控件（文件类对象） */
+.reference-value-slot {
+  display: block;
+  min-width: 0;
+}
+
+.reference-upload-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.reference-upload-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 44px;
+  padding: 0 10px;
+  border: 1px dashed #aeb7bf;
+  background: #fff;
+  color: #101416;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.reference-upload-trigger:hover:not(:disabled) {
+  border-color: #00884a;
+  color: #00884a;
+}
+
+.reference-upload-trigger:disabled {
+  cursor: default;
+  color: #838b92;
+  background: #f1f3f4;
+}
+
+.reference-upload-remove {
+  flex: 0 0 auto;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  color: #838b92;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.reference-upload-remove:hover {
+  color: #b3261e;
+}

@@ -1,0 +1,801 @@
+/* record 域样式（自 app.css 按规则原文搬运，级联顺序见 change 的 5.3 记录） */
+
+.recording-layout {
+  display: grid;
+  grid-template-columns: minmax(298px, 32%) minmax(0, 1fr);
+  gap: 16px;
+  height: 100%;
+  min-height: 0;
+}
+
+.recording-list,
+.recording-browser {
+  border: 1px solid #c5cdd4;
+  min-height: 0;
+  min-width: 0;
+  background: #fff;
+}
+
+.recording-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.recording-select-all {
+  height: 56px;
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.recording-check {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  border: 1px solid #c5cdd4;
+  margin: 0;
+  background: #fff;
+  position: relative;
+  cursor: pointer;
+}
+
+.recording-check:checked {
+  background: #00884A;
+  border-color: #00884A;
+}
+
+.recording-check:checked:after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 1px;
+  width: 5px;
+  height: 10px;
+  border-right: 1.5px solid #fff;
+  border-bottom: 1.5px solid #fff;
+  transform: rotate(40deg);
+}
+
+.recording-check.all:checked:after {
+  border-right-width: 2px;
+  border-bottom-width: 2px;
+}
+
+.recording-check.all:indeterminate {
+  background: #00884a;
+  border-color: #00884a;
+}
+
+.recording-check.all:indeterminate:after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 7px;
+  width: 10px;
+  height: 0;
+  border: 0;
+  border-bottom: 2px solid #fff;
+}
+
+.recording-items {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.recording-items:empty {
+  background: #f8f9fa;
+  margin: 0 16px 8px;
+}
+
+.recording-row {
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid #d7dee7;
+  padding: 0 8px;
+}
+
+.recording-row.current {
+  background: #E4F4EB;
+}
+
+.recording-row-name {
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  padding: 8px 0;
+  text-align: left;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.recording-row-name:hover {
+  color: #00884A;
+}
+
+.recording-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  flex-wrap: wrap;
+}
+
+.recording-actions .btn {
+  width: 128px;
+  min-width: 128px;
+  flex: 0 0 128px;
+  height: 48px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  padding: 0 16px;
+}
+
+.recording-import {
+  position: relative;
+  display: flex;
+}
+
+.recording-import-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  min-width: 252px;
+  border: 1px solid #a4aeb7;
+  background: #fff;
+  box-shadow: 0 4px 12px rgba(16, 20, 22, 0.16);
+}
+
+.recording-import-menu button {
+  min-height: 44px;
+  padding: 8px 16px;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  color: #101416;
+  border-bottom: 1px solid var(--line);
+}
+
+.recording-import-menu button:last-child {
+  border-bottom: 0;
+}
+
+.recording-import-menu button:hover:not(:disabled) {
+  background: #edf8f1;
+  color: #00884a;
+}
+
+.recording-import-menu button:disabled {
+  color: #bfc0c2;
+  cursor: default;
+}
+
+.recording-browser {
+  padding: 16px 8px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (max-width: 950px) {
+    .recording-layout {
+      grid-template-columns: 1fr;
+      grid-template-rows: 240px minmax(360px, 1fr);
+      height: auto;
+      min-height: 100%;
+    }
+    .recording-browser {
+      min-height: 360px;
+    }
+
+}
+
+@media (max-width: 671px) {
+    .recording-actions {
+      padding: 8px;
+    }
+    .recording-layout {
+      grid-template-rows: 280px minmax(360px, 1fr);
+    }
+
+}
+
+/* Merge result and confirmation retain the current control sizes and spacing. */
+.recording-row-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+
+.recording-delete {
+  flex: 0 0 32px;
+  color: #838b92;
+}
+
+.recording-delete svg {
+  width: 24px;
+  height: 24px;
+}
+
+.recording-results {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #c5cdd4;
+  min-width: 0;
+  min-height: 0;
+  background: #fff;
+}
+
+.recording-layout.is-test {
+  display: grid !important;
+  grid-template-columns: minmax(
+      298px,
+      var(--recording-list-width, 32%)
+    ) 16px minmax(0, 1fr) !important;
+  gap: 0;
+}
+
+.recording-layout.is-test .recording-list {
+  display: flex;
+  grid-column: 1;
+  grid-row: 1;
+  min-height: 0;
+}
+
+.recording-layout.is-test .workspace-splitter {
+  display: block;
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.recording-layout:not(.is-test) .recording-browser {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.recording-layout.is-test .ai-dock {
+  z-index: 3;
+}
+
+.recording-layout.is-test .recording-browser {
+  height: 100%;
+  border: 0;
+  padding: 0;
+  min-height: 320px;
+}
+
+.recording-layout.is-test .browser-toolbar {
+  height: 48px;
+  min-height: 48px;
+  flex-basis: 48px;
+  padding: 4px 8px;
+}
+
+.recording-layout.is-test #captureControlHost {
+  display: none;
+}
+
+.recording-layout.is-test .capture-surface {
+  border-width: 1px;
+}
+
+.recording-layout.is-test .capture-surface.recording {
+  border-style: solid;
+  border-color: #c5cdd4 !important;
+}
+
+@media (min-width: 951px) and (max-width: 1250px) {
+    .recording-row {
+      padding: 0 8px;
+      gap: 8px;
+    }
+    .recording-delete {
+      width: 40px;
+      min-width: 40px;
+      flex-basis: 40px;
+    }
+    .recording-row-name {
+      font-size: 14px;
+    }
+
+}
+
+.recording-actions {
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding: 16px;
+}
+
+@media (max-width: 950px) {
+    .recording-list {
+      overflow-x: auto;
+    }
+    .recording-actions {
+      min-width: 298px;
+    }
+    .recording-results {
+      min-height: 360px;
+    }
+
+}
+
+/* Current revision: true preparation/start states, resizable workspace and result views. */
+.recording-layout {
+  grid-template-columns: minmax(
+      298px,
+      var(--recording-list-width, 32%)
+    ) 16px minmax(0, 1fr);
+  gap: 0;
+}
+
+@media (max-width: 950px) {
+    .recording-layout {
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+
+}
+
+/* Records: one video above its screenshot files. */
+.recording-media {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 16px 0;
+  min-width: 0;
+}
+
+.recording-video {
+  border: 1px solid #d7dee7;
+  background: #fff;
+  min-width: 0;
+}
+
+.recording-video video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  max-height: 400px;
+  object-fit: contain;
+  background: #101416;
+}
+
+.recording-frame-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16/9;
+  background: #101416;
+  overflow: hidden;
+}
+
+.recording-frame-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.recording-frame-preview span {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  padding: 4px 8px;
+  background: rgba(16, 20, 22, 0.78);
+  color: #fff;
+  font-size: 12px;
+}
+
+.recording-frame-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #a4aeb7;
+  font-size: 14px;
+}
+
+.recording-media-name {
+  padding: 16px 16px;
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.recording-screenshots {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+/* display:grid 会压过 UA 的 [hidden]，空截图墙的显式隐藏必须自给 */
+.recording-screenshots[hidden] {
+  display: none;
+}
+
+.recording-screenshots-empty {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px dashed #c3cbd1;
+  border-radius: 8px;
+  color: #5f6b73;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.recording-screenshot-file {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #d7dee7;
+  color: #101416;
+  text-decoration: none;
+  background: #fff;
+  min-width: 0;
+}
+
+.recording-screenshot-file img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: contain;
+  background: #f7f8fa;
+  border-bottom: 1px solid #d7dee7;
+}
+
+.recording-screenshot-file span {
+  padding: 16px;
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.recording-screenshot-file:hover {
+  color: #00884A;
+  border-color: #00884A;
+}
+
+/* The browser fills the content region for the duration of one recording. */
+
+.recording-layout.is-recording > .recording-browser {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+
+.recording-layout.is-recording .capture-surface {
+  border: 1px solid #00884A;
+  border-style: solid;
+}
+
+/* Keep one column divider and the recording-state outline, without section boxes. */
+.recording-list,
+.recording-browser,
+.recording-results {
+  border: 0;
+}
+
+.recording-items:empty {
+  border: 0;
+  background: #f8f9fa;
+}
+
+.recording-select-all {
+  border-bottom: 1px solid #d7dee7;
+}
+
+.recording-layout.is-recording .capture-surface {
+  border: 2px solid #00884A;
+}
+
+/* The empty-list surface is spaced below its header rule. */
+.recording-items:empty {
+  margin-top: 16px;
+}
+
+/* Narrow Video list remains visible throughout capture. */
+#designPanel .recording-layout {
+  grid-template-columns: minmax(
+      298px,
+      var(--recording-list-width, 298px)
+    ) 16px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  height: 100%;
+}
+
+/* 非活动 taskflow 的布局副本靠 hidden 属性隐藏；上面的 author display 规则
+ * （尤其 .is-test 的 display:grid !important）会覆盖 UA 的
+ * [hidden]{display:none}，导致"隐藏"布局仍占满高度、把活动布局挤出视口
+ * （表现为切换 taskflow 后布局错乱、标签点不动）。守卫必须带 !important
+ * 以压过 .is-test 的 important 规则。 */
+#designPanel .recording-layout[hidden] {
+  display: none !important;
+}
+
+.recording-layout[hidden] {
+  display: none !important;
+}
+
+#designPanel .recording-layout.is-recording > .recording-list {
+  display: flex;
+}
+
+#designPanel .recording-layout.is-recording > .workspace-splitter {
+  display: block;
+}
+
+#designPanel .recording-layout.is-recording .recording-browser {
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+#designPanel .recording-row-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recording-assistant {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--assistant-width, 320px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid #c5cdd4;
+  background: #fff;
+  color: #101416;
+}
+
+.recording-assistant:not(.has-test-steps) .assistant-steps {
+  flex: 1 1 0;
+}
+
+.recording-assistant {
+  top: 16px;
+  bottom: 16px;
+  right: 24px;
+  width: var(--assistant-width, 320px);
+  border-left: 1px solid #d7dee7;
+  z-index: 2;
+}
+
+.recording-assistant.has-test-steps .assistant-steps {
+  flex: 2.5 1 0;
+  min-height: 0;
+  max-height: none;
+  height: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-top: 0;
+}
+
+@media (max-width: 950px) {
+    .recording-assistant {
+      width: min(var(--assistant-width, 320px), calc(100% - 48px));
+    }
+
+}
+
+/* Selected major-node context with two plain actions, aligned to the composer. */
+.recording-assistant.has-group-context .assistant-steps {
+  padding-top: 8px;
+  padding-bottom: 0;
+}
+
+.recording-assistant .assistant-content .assistant-steps {
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: none;
+  height: auto;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+
+.recording-assistant .assistant-content .assistant-chat {
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow: visible;
+  overscroll-behavior: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.recording-assistant .assistant-content .assistant-message {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.recording-assistant .assistant-content .assistant-message.user {
+  margin-left: auto;
+  align-self: flex-end;
+}
+
+#profilePanel .form-section h3,
+#designPanel .recording-row-name,
+#designPanel .reference-table,
+#designPanel .reference-name,
+#designPanel .instruction-row,
+#designPanel .metric-consent {
+  color: var(--text-primary);
+}
+
+/* ================================================================
+ * rrweb 回放器（Record 标签页）
+ * ================================================================ */
+.rrweb-player-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rrweb-player-root[hidden] {
+  display: none;
+}
+
+.rrweb-player-stage {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background: #101416;
+  border: 1px solid #d7dee7;
+}
+
+.rrweb-tab-view {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.rrweb-tab-view[hidden] {
+  display: none;
+}
+
+/* 防御：即使 rrweb 基础样式（.replayer-* 规则）缺失，回放 iframe 也锚定
+ * 在舞台左上角而不是被 mouse-tail canvas 挤出可视区（黑屏兜底，见
+ * dist/renderer-vendor.css）。与 rrweb 自带样式同时存在时视觉等价。 */
+.rrweb-tab-view .replayer-wrapper {
+  position: relative;
+}
+
+.rrweb-tab-view .replayer-wrapper > iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.rrweb-player-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.rrweb-seek {
+  flex: 1 1 160px;
+  min-width: 120px;
+  accent-color: var(--blue);
+}
+
+.rrweb-time {
+  font-size: 13px;
+  color: var(--secondary);
+  white-space: nowrap;
+}
+
+.rrweb-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.rrweb-tab-btn {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 10px;
+  font-size: 13px;
+  border: 1px solid #d7dee7;
+  background: #fff;
+  color: var(--secondary);
+}
+
+.rrweb-tab-btn:hover {
+  border-color: var(--blue);
+}
+
+.rrweb-tab-btn.is-active {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: #fff;
+}
+
+.rrweb-error {
+  padding: 12px 14px;
+  border: 1px solid #e2b4b4;
+  background: #fdf3f3;
+  color: #8f2d2d;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.rrweb-error[hidden] {
+  display: none;
+}
+
+.rrweb-diagnostic {
+  margin-top: 8px;
+  border: 1px solid #a4aeb7;
+  background: #fff;
+}
+
+.rrweb-diagnostic[hidden] {
+  display: none;
+}
+
+.rrweb-diagnostic-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #d7dee7;
+  font-size: 13px;
+  font-weight: 600;
+  color: #101416;
+}
+
+.rrweb-diagnostic-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rrweb-diagnostic-report {
+  max-height: 320px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre;
+  color: #101416;
+  background: #f7f9fa;
+}
+
+.rrweb-notice {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #a4aeb7;
+  font-size: 14px;
+}

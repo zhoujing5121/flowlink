@@ -5,7 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>FlowLink</title>
     <link rel="icon" href="assets/icon.svg" />
-    <link rel="stylesheet" href="app.css" />
+    <!-- 样式按域拆分（5.3）：基础 → 各域（文件序即原 app.css 的级联序，见 change 5.3 记录）
+         → overrides（跨域残留，当前为空）→ vendor（须保持在全部应用样式之后） -->
+    <link rel="stylesheet" href="styles/app.css" />
+    <link rel="stylesheet" href="workspace/workspace.css" />
+    <link rel="stylesheet" href="tasks/tasks.css" />
+    <link rel="stylesheet" href="panels/record/record.css" />
+    <link rel="stylesheet" href="recording/recording.css" />
+    <link rel="stylesheet" href="ai/ai.css" />
+    <link rel="stylesheet" href="panels/test/test.css" />
+    <link rel="stylesheet" href="panels/instruction/instruction.css" />
+    <link rel="stylesheet" href="panels/reference/reference.css" />
+    <link rel="stylesheet" href="panels/process/process.css" />
+    <link rel="stylesheet" href="panels/metric/metric.css" />
+    <link rel="stylesheet" href="shared-ui/shared-ui.css" />
+    <link rel="stylesheet" href="styles/overrides.css" />
     <link rel="stylesheet" href="../dist/rrweb-replay.css" />
     <!-- rrweb Replayer 样式随 vendor 构建产出（与 renderer-vendor.js 同源），须在 vendor.js 之前 -->
     <link rel="stylesheet" href="../dist/renderer-vendor.css" />

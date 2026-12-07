@@ -1,0 +1,219 @@
+/* shared 域样式（自 app.css 按规则原文搬运，级联顺序见 change 的 5.3 记录） */
+
+.icon {
+  width: 24px;
+  height: 24px;
+  display: block;
+  flex: 0 0 24px;
+  fill: currentColor;
+}
+
+.stroke-icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-button {
+  height: 32px;
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #000;
+  background: transparent;
+  border: 0;
+}
+
+.icon-button:hover:not(:disabled) {
+  color: var(--blue);
+}
+
+.icon-button:disabled {
+  color: #bfc0c2;
+}
+
+.icon-button svg {
+  width: 24px;
+  height: 24px;
+  fill: currentColor;
+}
+
+.popup {
+  position: absolute;
+  z-index: 10;
+  left: 0;
+  right: 0;
+  top: 100%;
+  background: #fff;
+  border: 1px solid var(--line);
+  max-height: 288px;
+  overflow-y: auto;
+}
+
+.popup-search {
+  height: 48px;
+  width: 100%;
+  display: block;
+  padding: 0 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.popup-search::placeholder {
+  color: var(--placeholder);
+}
+
+.popup-option {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 16px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.popup-option:hover {
+  background: var(--surface);
+}
+
+.popup-option[aria-selected="true"] {
+  color: var(--blue);
+}
+
+.popup-option-empty {
+  margin: 0;
+  padding: 8px 16px;
+  color: var(--placeholder);
+  font-size: 14px;
+}
+
+.popup-search {
+  height: 48px;
+  background: #fff;
+  border: 0;
+  border-bottom: 1px solid #a4aeb7;
+  padding: 0 16px;
+  color: #101213;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.popup {
+  background: #fff;
+  border-color: #d7dee7;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.action-confirm-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: 640px;
+  max-width: calc(100vw - 48px);
+  min-height: 264px;
+  padding: 48px;
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+  color: #101416;
+  box-shadow: 0 8px 12px #0004;
+}
+
+.action-confirm-dialog::backdrop {
+  background: transparent;
+}
+
+.action-confirm-dialog p {
+  margin: 24px 0 64px;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+
+.action-confirm-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 16px;
+}
+
+.action-confirm-buttons .btn {
+  height: 48px;
+  width: 128px;
+  min-width: 128px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+}
+
+@media (max-width: 671px) {
+    .action-confirm-dialog {
+      padding: 24px;
+    }
+    .action-confirm-buttons {
+      gap: 8px;
+    }
+    .action-confirm-dialog p {
+      margin-bottom: 48px;
+    }
+
+}
+
+/* ------------------------------------------------------------------ */
+/* App-level notices (auto-refine toast / warning)                    */
+/* ------------------------------------------------------------------ */
+
+#flowlinkNotices {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 360px;
+}
+
+.flowlink-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #002213;
+  border-radius: 6px;
+  color: #f0f4f8;
+  font-size: 13px;
+  line-height: 18px;
+  box-shadow: 0 6px 16px rgba(16, 20, 22, 0.25);
+}
+
+.flowlink-notice.warn {
+  background: #8a3a00;
+}
+
+.flowlink-notice span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.flowlink-notice-close {
+  flex: none;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font-size: 16px;
+  line-height: 18px;
+  cursor: pointer;
+}

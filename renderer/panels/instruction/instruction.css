@@ -1,0 +1,633 @@
+/* instruction 域样式（自 app.css 按规则原文搬运，级联顺序见 change 的 5.3 记录） */
+
+.step-field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 950px) {
+    .step-field-grid {
+      grid-template-columns: 1fr;
+    }
+
+}
+
+.grouped-steps {
+  padding: 0;
+}
+
+.steps-group {
+  margin: 0 0 24px;
+}
+
+.steps-group h3 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 700;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+}
+
+.step-row-number {
+  flex: 0 0 72px;
+  color: #52585e;
+}
+
+.step-row-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.step-detail-fields {
+  padding: 8px 16px 24px 104px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.step-detail-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  color: #52585e;
+  min-width: 0;
+}
+
+.step-detail-fields textarea {
+  width: 100%;
+  min-height: 72px;
+  resize: none;
+  padding: 16px;
+  border: 1px solid #a4aeb7;
+  color: #101416;
+  background: #fff;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+}
+
+.step-detail-fields input {
+  height: 48px;
+  padding: 0 16px;
+  border: 0;
+  border-bottom: 1px solid #a4aeb7;
+  color: #101416;
+  background: #fff;
+  width: 100%;
+  font-size: 16px;
+}
+
+.step-detail-fields .step-field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+/* 技术抽屉（Instruction）在旧 input 样式之上补充 checkbox / select / textarea 的形态 */
+.step-detail-fields input[type="checkbox"] {
+  height: 18px;
+  width: 18px;
+  padding: 0;
+  border: 1px solid #52585e;
+  border-radius: 3px;
+  accent-color: #00884a;
+  flex-shrink: 0;
+}
+
+.step-detail-fields select {
+  height: 48px;
+  padding: 0 12px;
+  border: 1px solid #a4aeb7;
+  border-radius: 4px;
+  color: #101416;
+  background: #fff;
+  width: 100%;
+  font-family: inherit;
+  font-size: 16px;
+}
+
+.step-detail-fields textarea {
+  min-height: 72px;
+  padding: 10px 12px;
+  line-height: 22px;
+}
+
+@media (max-width: 760px) {
+    .step-row-number {
+      flex-basis: 60px;
+    }
+    .step-detail-fields {
+      padding-left: 16px;
+    }
+
+}
+
+#designPanel .step-detail-fields {
+  gap: 16px;
+  padding-top: 16px;
+  padding-bottom: 24px;
+}
+
+.instruction-group-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+}
+
+.instruction-group-heading h3 {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 700;
+  margin: 0;
+}
+
+.instruction-expand {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  color: #00884A;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.instruction-expand[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.instruction-expand svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.instruction-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 56px;
+  padding: 0 16px;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.instruction-step {
+  border-bottom: 1px solid #c5cdd4;
+}
+
+#designPanel .steps-group {
+  margin-bottom: 16px;
+}
+
+/* ---------- Instruction 双层呈现：行层 + 技术抽屉 ---------- */
+
+.instruction-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.instruction-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+  padding: 0 16px;
+  flex-wrap: wrap;
+}
+
+.instruction-header .instruction-status {
+  font-size: 13px;
+  line-height: 20px;
+  color: #52585e;
+  overflow-wrap: anywhere;
+}
+
+.instruction-header .instruction-status.error {
+  color: #b3261e;
+}
+
+.instruction-group-title {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.instruction-group-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 18px;
+  color: #52585e;
+}
+
+.instruction-group-tab,
+.instruction-group-branch {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid #c5cdd4;
+  border-radius: 10px;
+  background: #f8f9fa;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.instruction-group-branch {
+  border-color: #b7dfc9;
+  background: #edf8f1;
+  color: #00663a;
+}
+
+/* 嵌套组卡（add-multilevel-grouping）：内层组卡缩进 + 左侧竖线区隔；
+ * 默认折叠（is-collapsed 隐藏其行与更深组卡，只留组卡头）。 */
+.steps-group.nested-group {
+  margin: 8px 0 4px 16px;
+  padding: 8px 0 0 12px;
+  border-left: 2px solid #dfe4e8;
+}
+
+.steps-group.is-collapsed > .instruction-step,
+.steps-group.is-collapsed > .steps-group {
+  display: none;
+}
+
+.steps-group.is-collapsed {
+  margin-bottom: 8px;
+}
+
+/* targetSystem 标签 chip（组卡头）：有值实心、无值虚线占位；行内编辑输入框 */
+.instruction-group-system {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid #8a97a0;
+  border-radius: 10px;
+  background: #fff;
+  color: #52616c;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.instruction-group-system.empty {
+  border-style: dashed;
+  border-color: #c5cdd4;
+  color: #8a97a0;
+}
+
+.instruction-group-system:disabled {
+  cursor: default;
+}
+
+.instruction-group-system-input {
+  width: 160px;
+  padding: 1px 6px;
+  border: 1px solid #00884a;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  color: #52616c;
+  outline: none;
+}
+
+.instruction-row .step-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.instruction-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: #f8f9fa;
+  border: 1px solid #c5cdd4;
+  font-size: 12px;
+  line-height: 18px;
+  color: #52585e;
+}
+
+.instruction-row .step-row-text {
+  cursor: text;
+  border-bottom: 1px dashed transparent;
+}
+
+.instruction-row .step-row-text:hover {
+  border-bottom-color: #a4aeb7;
+}
+
+.instruction-step-menu {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: #52585e;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.instruction-step-menu svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+
+.instruction-step-menu:disabled {
+  color: #c5cdd4;
+  cursor: default;
+}
+
+.instruction-label-editor {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  padding: 6px 8px;
+  border: 1px solid #00884a;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  color: #101416;
+  background: #fff;
+  overflow: hidden;
+}
+
+.instruction-step.is-dirty .step-row-number::after {
+  content: "•";
+  margin-left: 4px;
+  color: #00884a;
+}
+
+.instruction-step.condition-step .instruction-row {
+  border-left: 3px dashed #b7dfc9;
+}
+
+.instruction-step-error {
+  margin: 0;
+  padding: 6px 16px 10px 104px;
+  font-size: 13px;
+  line-height: 20px;
+  color: #b3261e;
+}
+
+.instruction-kind-line {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: #52585e;
+}
+
+.instruction-step-id {
+  color: #838b92;
+}
+
+.instruction-check {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 8px !important;
+}
+
+.instruction-modifiers {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  color: #52585e;
+}
+
+.instruction-fieldset {
+  border: 1px solid #d7dbdf;
+  border-radius: 6px;
+  padding: 8px 12px 12px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.instruction-fieldset legend {
+  font-size: 12px;
+  line-height: 18px;
+  color: #52585e;
+  padding: 0 4px;
+}
+
+.instruction-drawer-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: #838b92;
+}
+
+/* 目标查看器：证据只读展示 */
+.target-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #d7dbdf;
+  border-radius: 6px;
+  background: #f8f9fa;
+}
+
+.target-viewer-title {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: #101416;
+}
+
+.target-viewer-empty {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: #838b92;
+}
+
+.target-crop {
+  max-width: 320px;
+  max-height: 180px;
+  border: 1px solid #c5cdd4;
+  border-radius: 4px;
+  background: #fff;
+}
+
+/* screencast 整帧 + sidecar rect 的 CSS 裁剪视图（与 .target-crop 同皮肤） */
+.target-crop-frame {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid #c5cdd4;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.target-crop-frame img {
+  position: absolute;
+  max-width: none;
+}
+
+.target-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.target-facts dt {
+  color: #838b92;
+}
+
+.target-facts dd {
+  margin: 0;
+  color: #101416;
+  overflow-wrap: anywhere;
+}
+
+.target-candidates {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 18px;
+  color: #52585e;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.target-viewer-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.target-viewer-actions select {
+  height: 36px;
+  min-width: 220px;
+  padding: 0 8px;
+  border: 1px solid #a4aeb7;
+  background: #fff;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.target-rerecord {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid #00884a;
+  border-radius: 4px;
+  background: transparent;
+  color: #00884a;
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* 步骤操作菜单（fixed 定位小浮层） */
+.instruction-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid #c5cdd4;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 6px 24px rgba(16, 20, 22, 0.14);
+}
+
+.instruction-menu button {
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  color: #101416;
+  cursor: pointer;
+}
+
+.instruction-menu button:hover:not(:disabled) {
+  background: #edf8f1;
+}
+
+.instruction-menu button:disabled {
+  color: #c5cdd4;
+  cursor: default;
+}
+
+@media (max-width: 760px) {
+    .instruction-step-error {
+      padding-left: 16px;
+    }
+    .target-viewer-actions select {
+      min-width: 0;
+      flex: 1;
+    }
+
+}
+
+#designPanel .instruction-group-heading {
+  padding: 0 var(--content-inset);
+}
+
+#designPanel .instruction-row {
+  padding: 0 var(--content-inset);
+}
+
+#designPanel .instruction-expand {
+  width: 104px;
+  min-width: 104px;
+  height: 48px;
+  padding: 0;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 104px;
+}
+
+#designPanel .step-detail-fields label,
+#designPanel .canvas-group-heading {
+  color: var(--text-secondary);
+}
+
+.instruction-step,
+.test-step {
+  position: relative;
+}

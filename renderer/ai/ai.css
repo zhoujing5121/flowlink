@@ -1,0 +1,921 @@
+/* ai 域样式（自 app.css 按规则原文搬运，级联顺序见 change 的 5.3 记录） */
+
+.ai-dock {
+  position: absolute;
+  right: 0;
+  top: 34%;
+  width: 32px;
+  height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #00884A;
+  color: #fff;
+  border-radius: 8px 0 0 8px;
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 700;
+  pointer-events: auto;
+}
+
+.ai-dock small {
+  position: absolute;
+  top: 25px;
+  right: 2px;
+  font-size: 10px;
+  line-height: 12px;
+}
+
+/* ---------------- REFINED 单线演进：AI 面板 pending Confirm / Discard 快捷块 ---------------- */
+
+.assistant-pending-actions {
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #e8ddba;
+  border-radius: 8px;
+  background: #fffdf3;
+}
+
+.assistant-pending-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #6b5200;
+}
+
+.assistant-pending-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+/* AI panel, attached to the current recording, with the existing type and spacing. */
+.ai-dock {
+  pointer-events: auto;
+  padding: 0;
+  cursor: pointer;
+}
+
+.ai-dock:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.assistant-header {
+  display: flex;
+  align-items: center;
+  height: 68px;
+  min-height: 68px;
+  padding: 0 16px;
+  border-bottom: 1px solid #d7dee7;
+  font-size: 16px;
+  line-height: 24px;
+  overflow: hidden;
+}
+
+.assistant-header span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant-step {
+  display: flex;
+  align-items: flex-start;
+  text-align: left;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px;
+  border: 1px solid #d7dee7;
+  margin: 0 0 8px;
+  background: #fff;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.assistant-step-number {
+  flex: 0 0 20px;
+  color: #525f6b;
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.assistant-chat {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px;
+  scrollbar-width: thin;
+}
+
+.assistant-message {
+  font-size: 16px;
+  line-height: 24px;
+  color: #000;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0 0 16px;
+}
+
+.assistant-message.user {
+  margin-left: auto;
+  padding: 8px 16px;
+  width: fit-content;
+  max-width: 100%;
+  background: #e4f4eb;
+}
+
+.assistant-composer {
+  padding: 16px;
+  flex: 0 0 auto;
+  background: #fff;
+}
+
+.assistant-composer textarea {
+  display: block;
+  width: 100%;
+  height: 80px;
+  min-height: 80px;
+  max-height: 160px;
+  padding: 8px 16px;
+  resize: vertical;
+  border: 0;
+  border-bottom: 1px solid #a4aeb7;
+  background: #fff;
+  font:
+    400 16px/24px "Bosch Sans Global",
+    "Open Sans",
+    "Segoe UI",
+    Arial,
+    sans-serif;
+}
+
+.assistant-composer textarea:focus-visible {
+  outline: 0;
+  box-shadow: none;
+  border-bottom-color: #00884A;
+}
+
+@media (max-width: 671px) {
+    .assistant-header,
+    .assistant-chat {
+      padding-left: 8px;
+      padding-right: 8px;
+    }
+    .assistant-steps {
+      padding: 8px 8px 0;
+    }
+    .assistant-step {
+      gap: 8px;
+      padding: 8px 8px;
+      font-size: 12px;
+      line-height: 18px;
+    }
+
+}
+
+/* Adjustable assistant panel and a full-border composer with a real send control. */
+.assistant-width-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  z-index: 3;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.assistant-width-resizer:hover {
+  background: #00884A20;
+}
+
+.assistant-composer {
+  padding: 16px;
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.assistant-input-box {
+  border: 1px solid #a4aeb7;
+  background: #fff;
+  padding: 8px;
+  min-width: 0;
+}
+
+.assistant-input-box:focus-within {
+  border-color: #00884A;
+}
+
+.assistant-composer textarea {
+  height: 80px;
+  min-height: 64px;
+  max-height: 240px;
+  border: 0 !important;
+  border-bottom: 0 !important;
+  padding: 8px;
+  width: 100%;
+  resize: vertical;
+  font:
+    400 16px/24px "Bosch Sans Global",
+    "Open Sans",
+    "Segoe UI",
+    Arial,
+    sans-serif;
+}
+
+.assistant-composer textarea:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+
+.assistant-send-row {
+  position: absolute;
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+  align-items: center;
+  gap: 8px;
+  right: 8px;
+  bottom: 8px;
+}
+
+.assistant-mic {
+  display: block;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  pointer-events: none
+}
+
+.assistant-send-row .btn {
+  width: 128px;
+  min-width: 128px;
+  height: 48px;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+@media (max-width: 671px) {
+    .assistant-composer {
+      padding: 8px;
+    }
+    .assistant-input-box {
+      padding: 8px;
+    }
+    .assistant-send-row .btn {
+      max-width: 100%;
+      width: 128px;
+      min-width: 0;
+    }
+    .assistant-steps {
+      min-height: 96px;
+    }
+
+}
+
+/* Keep long step lists inside the assistant so chat and composer remain visible. */
+.assistant-steps {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  height: auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 8px 16px;
+}
+
+.assistant-step {
+  min-height: 28px;
+  padding: 8px 8px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid #e5e9ed;
+  gap: 8px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  background: #fff;
+}
+
+.assistant-step > span:last-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.assistant-step-number {
+  flex: 0 0 16px;
+  line-height: 18px;
+  color: #838b92;
+}
+
+.assistant-step:last-child {
+  border-bottom: 0;
+}
+
+.assistant-chat {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-top: 8px;
+  scrollbar-width: none;
+}
+
+.assistant-chat::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-height: 780px) {
+    .assistant-step-number {
+      line-height: 16px;
+    }
+    .assistant-steps {
+      padding-top: 8px;
+      padding-bottom: 8px;
+    }
+
+}
+
+.assistant-step {
+  cursor: default;
+  user-select: text;
+  color: #101416;
+}
+
+.assistant-header {
+  height: 56px;
+  min-height: 56px;
+  padding: 0 16px;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+}
+
+.assistant-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  min-width: 32px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #595e62;
+}
+
+.assistant-close svg,
+.assistant-send svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.assistant-close:hover {
+  color: #00884A;
+}
+
+.assistant-steps {
+  padding: 24px 16px 8px;
+}
+
+.assistant-test-steps {
+  padding-top: 8px;
+}
+
+.assistant-step {
+  border: 0;
+  min-height: 32px;
+  padding: 8px 0;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.assistant-step-number {
+  flex: 0 0 56px;
+  text-align: left;
+  color: #101416;
+  font: inherit;
+  white-space: nowrap;
+}
+
+.assistant-chat {
+  padding: 8px 16px;
+}
+
+.assistant-composer {
+  padding: 8px 8px 0;
+  flex: 0 0 auto;
+}
+
+.assistant-input-box {
+  position: relative;
+  padding: 0;
+  border: 1px solid #00884A;
+  background: #fff;
+}
+
+.assistant-composer textarea {
+  height: 70px;
+  min-height: 70px;
+  max-height: 200px;
+  padding: 16px 48px 16px 24px;
+  resize: vertical;
+  font-size: 16px;
+  line-height: 24px;
+  background: transparent;
+}
+
+.assistant-composer textarea::placeholder {
+  color: #101416;
+  opacity: 1;
+}
+
+.assistant-send {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: #00884A;
+}
+
+.assistant-send:disabled {
+  background: transparent;
+  border: 0;
+  color: #d7dee7;
+}
+
+.assistant-send:hover:not(:disabled) {
+  background: transparent;
+  color: #006A3A;
+}
+
+@media (max-width: 950px) {
+    .assistant-steps {
+      padding-top: 16px;
+    }
+
+}
+
+@media (max-height: 780px) {
+    .assistant-step {
+      font-size: 12px;
+      line-height: 16px;
+      min-height: 24px;
+      padding-top: 8px;
+      padding-bottom: 8px;
+    }
+    .assistant-step-number {
+      font: inherit;
+    }
+    .assistant-steps {
+      padding-top: 16px;
+    }
+
+}
+
+/* Shared left text/field edge and right content/action edge. */
+.assistant-header {
+  padding-left: 16px;
+  padding-right: 0;
+}
+
+.assistant-steps {
+  padding-left: 16px;
+  padding-right: 0;
+}
+
+.assistant-chat {
+  padding-left: 16px;
+  padding-right: 0;
+}
+
+.assistant-composer {
+  padding-left: 16px;
+  padding-right: 0;
+}
+
+.assistant-composer textarea {
+  resize: none;
+}
+
+.assistant-group-name {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #e0e2e5;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: normal;
+  color: #52585e;
+}
+
+.assistant-group-options > button {
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: #101416;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-align: left;
+}
+
+.assistant-group-insert {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  padding: 8px 0 16px;
+}
+
+.assistant-group-insert[hidden] {
+  display: none;
+}
+
+.assistant-group-insert button {
+  height: 48px;
+  padding: 0 16px;
+  background: #fff;
+  color: #00884A;
+  border: 1px solid #00884A;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: normal;
+}
+
+.assistant-group-insert button:hover {
+  background: #EDF8F1;
+}
+
+/* Major-node actions are visibly selectable and follow the 8px spacing scale. */
+.assistant-group-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.assistant-group-options > button {
+  padding: 8px 16px;
+  background: #EDF8F1;
+  cursor: pointer;
+  gap: 16px;
+}
+
+.assistant-group-options > button:hover {
+  background: #D1EBDD;
+  color: #006A3A;
+}
+
+.assistant-group-options > button:active {
+  background: #A4D9BD;
+}
+
+.assistant-group-options > button:focus-visible {
+  outline: 2px solid #00884A;
+  outline-offset: -2px;
+}
+
+.assistant-header,
+.assistant-steps,
+.assistant-chat,
+.assistant-composer {
+  padding-left: 16px;
+  padding-right: 0;
+}
+
+.assistant-composer textarea {
+  height: 80px;
+  min-height: 80px;
+  padding: 16px 48px 16px 16px;
+}
+
+/* Keep recording context and conversation in one scrollable content area. */
+.assistant-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+/* 等待 AI 回复的动画指示器（绿色方块绕轨道旋转）。 */
+.assistant-thinking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  flex-shrink: 0;
+  font-size: 14px;
+  line-height: 22px;
+  color: #101416;
+}
+
+.assistant-thinking-icon {
+  width: 1em;
+  height: 1em;
+  flex: none;
+  overflow: visible;
+}
+
+.assistant-thinking-orbit {
+  transform-origin: 15px 15px;
+  animation: assistant-square-orbit 1.8s linear infinite;
+}
+
+.assistant-thinking-square {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: assistant-square-upright 1.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .assistant-thinking-orbit,
+    .assistant-thinking-square {
+      animation: none;
+    }
+
+}
+
+.assistant-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 16px;
+  background: #EDF8F1;
+  border: 0;
+  color: #101416;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.assistant-option:hover {
+  background: #D1EBDD;
+  color: #006A3A;
+}
+
+.assistant-option:active {
+  background: #A4D9BD;
+}
+
+.assistant-option:focus-visible {
+  outline: 2px solid #00884A;
+  outline-offset: -2px;
+}
+
+/* ------------------------------------------------------------------ */
+/* AI pane: refine options form, @-mention picker, attachment chips   */
+/* ------------------------------------------------------------------ */
+
+.assistant-refine-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0 16px;
+}
+
+.assistant-refine-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.assistant-refine-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 0;
+}
+
+.assistant-refine-chips .attachment-chip button {
+  font-size: 14px;
+}
+
+.assistant-refine-preset {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.assistant-refine-preset input {
+  margin: 0;
+}
+
+.refine-free-text {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 4px;
+  padding: 8px;
+  border: 1px solid #c5cdd4;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.assistant-refine-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ------------------------------------------------------------------ */
+/* AI pane: unified quick actions above the composer                  */
+/* 所有可点击操作（选项入口 / refine 表单 / 接管 / 组操作）集中于此；   */
+/* 面板主体只留信息展示。                                              */
+/* ------------------------------------------------------------------ */
+
+.assistant-quick-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 16px 12px;
+  border-top: 1px solid #e5e9ed;
+}
+
+.assistant-quick-actions[hidden] {
+  display: none;
+}
+
+.quick-action-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.quick-action-group[hidden] {
+  display: none;
+}
+
+/* 快捷区内的 refine 表单：沿用原 assistant-refine-options 视觉，去掉外边距 */
+.assistant-quick-actions .assistant-refine-options {
+  padding: 0;
+}
+
+/* 快捷区内的自由文本框宽度受控（不超过快捷区宽） */
+.assistant-quick-actions .refine-free-text {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.assistant-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid #e5e9ed;
+}
+
+.assistant-attachments[hidden] {
+  display: none;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  background: #EDF8F1;
+  border: 1px solid #A4D9BD;
+  border-radius: 10px;
+  color: #006A3A;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.attachment-chip button {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.message-attachments {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 6px;
+}
+
+.message-error-details {
+  margin: 2px 0;
+}
+
+.message-error-details summary {
+  cursor: pointer;
+  color: #B3261E;
+  font-size: 13px;
+}
+
+.message-error-details pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  background: #FDECEA;
+  border: 1px solid #F2B8B5;
+  border-radius: 6px;
+  color: #7A1B15;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.assistant-input-box {
+  position: relative;
+}
+
+.mention-picker {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 240px;
+  overflow-y: auto;
+  background: #fff;
+  border: 1px solid #c5cdd4;
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(16, 20, 22, 0.12);
+}
+
+.mention-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  background: none;
+  border: 0;
+  color: #101416;
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mention-option.active,
+.mention-option:hover {
+  background: #EDF8F1;
+  color: #006A3A;
+}
+
+.mention-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mention-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: #e5e9ed;
+  color: #101416;
+  font-size: 11px;
+}
+
+.mention-badge.refined {
+  background: #EDF8F1;
+  color: #006A3A;
+}

@@ -1,0 +1,270 @@
+/* test 域样式（自 app.css 按规则原文搬运，级联顺序见 change 的 5.3 记录） */
+
+.test-step {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 0;
+  border-bottom: 1px solid #edf0f2;
+}
+
+.test-step-icon {
+  display: flex;
+  width: 20px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+}
+
+.test-step-icon svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+.test-step-icon.status-pending svg {
+  width: 16px;
+  height: 16px;
+}
+
+.test-step-icon.status-running svg {
+  animation: test-step-spin 1s linear infinite;
+}
+
+.test-step-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.test-step-ai {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 9px;
+  border: 1px solid #00884a;
+  color: #00884a;
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+}
+
+.test-step-status {
+  min-width: 72px;
+  text-align: right;
+  font-size: 12px;
+  line-height: 24px;
+  color: #73777d;
+}
+
+.test-step.status-pass .test-step-status {
+  color: #00884a;
+}
+
+.test-step.status-fail {
+  background: #fff4f2;
+}
+
+.test-step.status-fail .test-step-status,
+.test-step-error {
+  color: #b00020;
+}
+
+.test-step.status-running .test-step-status {
+  color: #00884A;
+}
+
+/* Skipped steps (branch taken elsewhere / optional step not applicable): neutral gray. */
+.test-step.status-skip .test-step-status {
+  color: #73777d;
+}
+
+.test-step-icon.status-skip svg {
+  opacity: 0.85;
+}
+
+.test-step-error {
+  grid-column: 2/-1;
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.test-empty {
+  padding: 24px 16px;
+  color: #73777d;
+  text-align: center;
+}
+
+.test-tab-shell {
+  position: relative;
+  display: grid;
+  grid-template-rows: 56px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  border: 1px solid #c5cdd4;
+  background: #fff;
+}
+
+.test-tab-shell > .summary-tabs {
+  border-bottom: 1px solid #c5cdd4;
+}
+
+.test-tab-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  min-height: 0;
+}
+
+.test-tab-browser-slot {
+  min-width: 0;
+  min-height: 320px;
+  padding: 8px;
+}
+
+.test-tab-shell.has-visible-ai-dock .test-tab-browser-slot {
+  padding-right: 40px;
+}
+
+.test-tab-shell {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.playback-user-operation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: #101416;
+}
+
+.playback-user-operation[hidden] {
+  display: none;
+}
+
+.playback-user-operation span {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playback-user-operation .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.test-progress-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0 8px;
+  border-bottom: 1px solid #d7dee7;
+  color: #52585e;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.test-progress-heading strong,
+.test-progress-heading span {
+  color: #101416;
+}
+
+/* 修复链自动回跑轮次徽标（.test-round-note）：存在第三个子元素时计数右靠，
+   轮次徽标紧随其后；只有两个子元素时布局与原 space-between 一致 */
+.test-progress-heading span:first-of-type {
+  margin-left: auto;
+}
+
+.test-round-note {
+  color: #1e60c7;
+  font-weight: 600;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Test 进度列表分组化：组标题行 + 组内步骤行（与 Process 图上的组一一对应） */
+.test-group {
+  margin: 10px 0;
+}
+
+.test-group-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  background: #f3f6f8;
+  border-radius: 6px;
+  font-weight: 600;
+  font-size: 12.5px;
+  color: #333c42;
+}
+
+.test-group-number {
+  min-width: 20px;
+  color: #52585e;
+  font-weight: 700;
+}
+
+.test-group-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.test-group-status {
+  margin-left: auto;
+  flex: none;
+  font-size: 10px;
+  font-weight: 700;
+  color: #005c33;
+  border: 1px solid #cfd6db;
+  border-radius: 8px;
+  padding: 0 6px;
+  background: #fff;
+  line-height: 16px;
+}
+
+.test-group.status-fail .test-group-status {
+  color: #b00020;
+}
+
+.test-group.status-running .test-group-status {
+  color: #8a6d00;
+}
+
+/* 分支未走的组整节淡化 */
+.test-group.status-skipped {
+  opacity: 0.55;
+}
+
+.test-group.status-skipped .test-group-status {
+  color: #73777d;
+}
+
+.test-group-rows {
+  padding-left: 14px;
+}
+
+.execution-monitor {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  font: 400 16px/24px var(--font-ui);
+  color: #00884A;
+  white-space: nowrap;
+  justify-content: space-between;
+}
+
+.execution-monitor strong {
+  font-weight: 600;
+  color: #00884A;
+}
+
+.execution-monitor[hidden] {
+  display: none
+}

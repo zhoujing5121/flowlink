@@ -1,0 +1,108 @@
+/* metric 域样式（自 app.css 按规则原文搬运，级联顺序见 change 的 5.3 记录） */
+
+.metric-consent {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 0 0 0 16px;
+}
+
+.metric-consent-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.metric-consent-group {
+  display: block;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.metric-consent-group legend {
+  display: block;
+  width: 100%;
+  padding: 0;
+  margin: 0 0 8px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  color: #000000;
+}
+
+.metric-consent-row {
+  min-height: 40px;
+  padding: 8px 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid #d7dee7;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.metric-consent-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+  margin-top: auto;
+  padding-top: 16px;
+}
+
+#metricConsentStatus {
+  margin-right: auto;
+  font-size: 16px;
+  line-height: 24px;
+  color: #525f6b;
+}
+
+/* Metric groups share one vertical rhythm: 16px sections and 48px rows. */
+.metric-consent-groups {
+  gap: 16px;
+}
+
+.metric-consent-group {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.metric-consent-group h3 {
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  color: #000000;
+}
+
+.metric-consent-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.metric-consent-row {
+  height: 48px;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 0;
+  margin: 0;
+  gap: 8px;
+  align-items: center;
+}
+
+.metric-consent-footer {
+  gap: 8px;
+  padding-top: 16px;
+}

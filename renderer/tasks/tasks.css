@@ -1,0 +1,1065 @@
+/* tasks 域样式（自 app.css 按规则原文搬运，级联顺序见 change 的 5.3 记录） */
+
+.query {
+  display: flex;
+  align-items: flex-start;
+  gap: 24px;
+  min-width: 0;
+}
+
+.query-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 16px;
+  flex: 1;
+  min-width: 0;
+}
+
+.query-field {
+  height: 48px;
+  min-width: 0;
+  position: relative;
+  border-bottom: 1px solid var(--query-line);
+  background: white;
+}
+
+.query-label {
+  display: block;
+  height: 18px;
+  line-height: 18px;
+  font-size: 12px;
+  font-weight: 400;
+  padding: 0 8px;
+  color: #000;
+}
+
+.query-field > input {
+  display: block;
+  border: 0;
+  background: none;
+  height: 29px;
+  width: 100%;
+  padding: 0 8px;
+  font-size: 16px;
+  line-height: 24px;
+  outline-offset: 0;
+}
+
+.query-field > input::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
+}
+
+.query-field:focus-within {
+  border-bottom-color: var(--blue);
+}
+
+.query-select {
+  width: 100%;
+  height: 29px;
+  padding: 0 32px 0 8px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  text-align: left;
+  color: var(--placeholder);
+}
+
+.query-arrow {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  right: 8px;
+  top: 24px;
+  pointer-events: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--secondary);
+}
+
+.query-field:has([aria-expanded="true"]) .query-arrow {
+  transform: rotate(180deg);
+}
+
+.query-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.content-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+  margin: 8px 0;
+}
+
+.status-tabs {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  max-width: 100%;
+  overflow-x: auto;
+  gap: 0;
+}
+
+.flows {
+  width: 100%;
+  min-width: 1200px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.flows .col-code {
+  width: 176px;
+}
+
+.flows .col-name {
+  width: 296px;
+}
+
+.flows .col-description {
+  width: auto;
+}
+
+.flows .col-version {
+  width: 104px;
+}
+
+.flows .col-actions {
+  width: 192px;
+}
+
+.flows th {
+  height: 48px;
+  padding: 0 16px;
+  background: #eff1f2;
+  border-bottom: 1px solid var(--line);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.flows td {
+  height: 56px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  vertical-align: middle;
+  overflow-wrap: break-word;
+}
+
+.flows td:nth-child(3) {
+  color: var(--secondary);
+}
+
+.flows td:first-child,
+.flows td:nth-child(4) {
+  white-space: nowrap;
+}
+
+.code-link {
+  text-decoration: none;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+}
+
+.code-link:hover {
+  text-decoration: underline;
+}
+
+.flows td.action-cell {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.empty {
+  padding: 24px 16px !important;
+  color: var(--secondary);
+}
+
+.pagination {
+  height: 48px;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--frame);
+  gap: 16px;
+  font-size: 12px;
+  line-height: 18px;
+  flex: 0 0 48px;
+}
+
+.range {
+  color: var(--secondary);
+  white-space: nowrap;
+}
+
+.page-controls {
+  display: flex;
+  align-items: center;
+  height: 48px;
+  white-space: nowrap;
+  gap: 0;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.page-controls label {
+  margin-right: 8px;
+}
+
+.page-controls input {
+  height: 32px;
+  width: 48px;
+  min-width: 48px;
+  border: 0;
+  padding: 0;
+  background: #eff1f2;
+  text-align: center;
+  font-size: 12px;
+  line-height: 18px;
+  appearance: textfield;
+  opacity: 1;
+  color: #000;
+}
+
+.page-controls input:disabled {
+  opacity: 1;
+  color: #000;
+  cursor: default;
+}
+
+.page-controls input::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+.page-button {
+  height: 48px;
+  width: 48px;
+  min-width: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: #000;
+}
+
+.page-button:disabled {
+  color: #bfc0c2;
+}
+
+.page-button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.page-current span {
+  height: 32px;
+  width: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--blue);
+  border-radius: 50%;
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+@media (max-width: 1055px) {
+    .query {
+      flex-wrap: wrap;
+    }
+    .query-fields {
+      flex-basis: 100%;
+    }
+    .query-actions {
+      margin-left: auto;
+    }
+
+}
+
+@media (max-width: 671px) {
+    .content-toolbar {
+      flex-wrap: wrap;
+    }
+    .content-toolbar > .btn {
+      margin-left: auto;
+    }
+    .pagination {
+      flex-wrap: wrap;
+      height: auto;
+      min-height: 48px;
+      flex-basis: auto;
+      row-gap: 0;
+    }
+    .range {
+      min-height: 32px;
+      display: flex;
+      align-items: center;
+    }
+    .page-controls {
+      margin-left: auto;
+    }
+    .query-fields {
+      grid-template-columns: 1fr;
+    }
+    .query-field {
+      width: 100%;
+    }
+
+}
+
+.query {
+  gap: round(nearest, clamp(24px, 13vw, 264px), 8px);
+}
+
+.query-fields {
+  gap: 16px;
+}
+
+.query-field {
+  background: transparent;
+  border-bottom: 1px solid #979ea4;
+  padding: 0 8px;
+}
+
+.query-label {
+  color: #101416;
+  padding: 0;
+}
+
+.query-field > input {
+  background: transparent;
+  color: #101416;
+  padding: 0;
+}
+
+.query-select {
+  background: transparent;
+  padding: 0 24px 0 0;
+}
+
+.query-fields:after {
+  content: "";
+  position: absolute;
+  width: 1px;
+  height: 40px;
+  right: -9px;
+  top: 4px;
+  background: #c5cdd4;
+  pointer-events: none;
+}
+
+.query-fields {
+  position: relative;
+}
+
+.query-actions {
+  gap: 8px;
+}
+
+.query-actions .btn {
+  height: 48px;
+  width: 112px;
+  min-width: 112px;
+  max-width: 112px;
+  flex-basis: 112px;
+  padding: 0 16px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+
+.content-toolbar {
+  margin: 16px 0 24px;
+  gap: 0;
+}
+
+.content-toolbar > .btn {
+  height: 48px;
+  width: 112px;
+  min-width: 112px;
+  max-width: 112px;
+  flex: 0 0 112px;
+  padding: 0 24px;
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: normal;
+}
+
+@media (max-width: 1150px) {
+    .query {
+      gap: 24px;
+      flex-wrap: nowrap;
+    }
+    .query-fields {
+      flex-basis: auto;
+    }
+    .content-toolbar {
+      gap: 16px;
+    }
+
+}
+
+@media (max-width: 760px) {
+    .query {
+      flex-wrap: wrap;
+      row-gap: 8px;
+    }
+    .query-fields {
+      flex-basis: 100%;
+    }
+    .query-fields:after {
+      display: none;
+    }
+    .query-actions {
+      justify-content: flex-end;
+    }
+    .content-toolbar {
+      margin: 16px 0 16px;
+    }
+
+}
+
+/* Shared right edge for list controls, table and pagination. */
+.main > .query,
+.main > .content-toolbar,
+.main > .table-wrap {
+  width: 100%;
+  max-width: 100%;
+  margin-right: 0;
+}
+
+.flows .col-status {
+  width: 128px;
+}
+
+.flow-description {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 24px;
+  max-height: 24px;
+  overflow-wrap: normal;
+}
+
+.flows .row-actions {
+  justify-content: flex-end;
+}
+
+.flows th,
+.flows td {
+  box-sizing: border-box;
+}
+
+.flows td,
+.flows td.action-cell {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+/* Profile sections use CoQ type, controls and spacing. */
+
+#profilePanel .version-management {
+  margin-top: 48px;
+}
+
+.version-management-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 64px;
+  padding: 8px 16px;
+  border-bottom: 1px solid #d7dee7;
+  background: #fff;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+}
+
+.version-status-field {
+  position: relative;
+  width: 192px;
+  flex: 0 0 192px;
+}
+
+.version-status-field select {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 48px;
+  padding: 0 48px 0 16px;
+  background: #eff1f2;
+  border: 0;
+  border-bottom: 1px solid #a4aeb7;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  letter-spacing: normal;
+  cursor: pointer;
+}
+
+.version-status-field svg {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  width: 24px;
+  height: 24px;
+  pointer-events: none;
+  fill: none;
+  stroke: #595e62;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.version-status-field select:focus-visible {
+  outline: 1px solid #00884A;
+  outline-offset: 0;
+}
+
+@media (max-width: 950px) {
+    #profilePanel .profile-service-field {
+      max-width: none;
+    }
+
+}
+
+/* Profile: four Service Level controls and a full-row version selector. */
+#profilePanel .profile-service-field {
+  max-width: none;
+}
+
+.service-line-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.service-line-control {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+}
+
+.service-line-select {
+  position: relative;
+}
+
+.service-picker-trigger {
+  width: 100%;
+  height: 48px;
+  padding: 0 80px 0 16px;
+  background: transparent;
+  border-bottom: 1px solid var(--query-line);
+  display: flex;
+  align-items: center;
+  text-align: left;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.service-picker-trigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.service-picker-trigger.is-empty {
+  color: var(--placeholder);
+}
+
+.service-picker-trigger[aria-invalid="true"] {
+  border-bottom-color: #d50000;
+}
+
+.service-picker-trigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.service-picker-toolbar,
+.service-picker-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  min-height: 40px;
+  width: 100%;
+}
+
+.service-picker-toolbar {
+  border-bottom: 1px solid var(--line);
+}
+
+#profilePanel .service-picker-toolbar input[type="search"] {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.service-picker-toolbar button {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--placeholder);
+}
+
+.service-picker-toolbar button svg {
+  position: static;
+  width: 16px;
+  height: 16px;
+}
+
+.service-picker-options {
+  max-height: 208px;
+  overflow: auto;
+}
+
+.service-picker-option:hover {
+  background: var(--surface);
+}
+
+.service-picker-option[aria-selected="true"] {
+  color: var(--blue);
+}
+
+.service-picker-option span {
+  overflow-wrap: anywhere;
+}
+
+.service-picker-option .service-picker-check {
+  display: none;
+  flex: 0 0 16px;
+  color: var(--blue);
+}
+
+.service-picker-option .service-picker-check svg {
+  width: 16px;
+  height: 16px;
+  position: static;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.service-picker-option[aria-selected="true"] .service-picker-check {
+  display: flex;
+}
+
+.service-picker-empty {
+  margin: 0;
+  padding: 8px 16px;
+  color: var(--placeholder);
+  font-size: 14px;
+}
+
+.service-line-select svg {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  width: 24px;
+  height: 24px;
+  pointer-events: none;
+  fill: none;
+  stroke: #595e62;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.version-management-row {
+  position: relative;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  margin-bottom: 16px;
+}
+
+.version-status-field {
+  width: 100%;
+  flex: 1;
+}
+
+.version-status-field select {
+  text-align: right;
+  padding-left: 96px;
+}
+
+.flow-description {
+  max-width: 760px;
+}
+
+@media (max-width: 671px) {
+    .service-line-grid {
+      grid-template-columns: 1fr;
+    }
+
+}
+
+#profilePanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-group);
+}
+
+#profilePanel[hidden] {
+  display: none;
+}
+
+#profilePanel .form-section {
+  margin: 0;
+}
+
+#profilePanel .form-section h3 {
+  margin: 0 0 var(--space-group);
+}
+
+#profilePanel .version-management-row {
+  margin: 0;
+}
+
+#versionManagementRows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-group);
+}
+
+.required-marker {
+  color: #ed0007;
+}
+
+.pagination,
+.page-controls,
+.page-current span,
+.page-controls input {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+}
+
+.page-controls {
+  gap: 0;
+  align-items: center;
+}
+
+.page-controls label {
+  margin: 0 8px 0 0;
+}
+
+.page-word {
+  margin: 0 0 0 8px;
+}
+
+/* Keep the last arrow's visible edge on the footer and table content line. */
+.pagination {
+  padding-right: calc(var(--frame) - 16px);
+}
+
+.flows tbody td,
+.flows tbody td.action-cell {
+  height: 56px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* Query contract: shared 9/1/2 track, fixed actions, compact 48px fields. */
+#query {
+  display: grid;
+  grid-template-columns: minmax(0, 9fr) minmax(32px, 1fr) minmax(328px, 2fr);
+  gap: 0;
+  align-items: start;
+}
+
+#query .query-fields {
+  grid-column: 1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  padding-right: 16px;
+  border-right: 1px solid #979ea4;
+  min-height: 48px;
+  flex-basis: auto;
+}
+
+#query .query-fields:after {
+  display: none;
+}
+
+#query .query-field {
+  height: 48px;
+  min-height: 48px;
+  position: relative;
+  padding: 0 8px;
+  border-bottom: 1px solid #000000;
+}
+
+#query .query-field > input,
+#query .query-select {
+  height: 29px;
+  line-height: 24px;
+}
+
+#query .query-actions {
+  grid-column: 3;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 328px;
+}
+
+#query .query-expand {
+  background: transparent;
+  border-color: transparent;
+  color: #00884A;
+  gap: 8px;
+  text-decoration: none;
+}
+
+.query-expand svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#query input:focus,
+#query input:focus-visible,
+#query .query-select:focus,
+#query .query-select:focus-visible {
+  outline: 0;
+  box-shadow: none;
+  border-bottom-color: #000000;
+}
+
+#query .query-field:focus-within {
+  border-bottom: 1px solid #000000;
+  box-shadow: none;
+}
+
+@media (max-width: 671px) {
+    #query {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+    }
+    #query .query-fields {
+      grid-column: 1;
+      border: 0;
+      padding-right: 0;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    #query .query-actions {
+      grid-column: 1;
+      min-width: 0;
+    }
+
+}
+
+/* Profile: paired fields retain the established section layout. */
+#profilePanel .profile-basic-grid {
+  gap: 16px;
+}
+
+#profilePanel .service-line-control {
+  gap: 16px;
+}
+
+#profilePanel input,
+#profilePanel select {
+  border-bottom: 1px solid #000000;
+  color: #000000;
+}
+
+#profilePanel input:focus,
+#profilePanel input:focus-visible,
+#profilePanel select:focus,
+#profilePanel select:focus-visible {
+  outline: 0;
+  box-shadow: none;
+  border-bottom: 1px solid #000000;
+}
+
+#profilePanel input::placeholder {
+  color: #595e62;
+  opacity: 1;
+}
+
+#profilePanel .version-management-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+  min-height: 0;
+  background: transparent;
+}
+
+#profilePanel .version-status-field {
+  width: 100%;
+  flex: 0 0 auto;
+}
+
+#profilePanel .version-status-field select {
+  text-align: left;
+  padding: 0 56px 0 16px;
+}
+
+#profilePanel .version-status-field svg,
+#profilePanel .service-line-select svg {
+  right: 16px;
+}
+
+#profilePanel .version-value-field input {
+  background: #eff1f2;
+}
+
+@media (max-width: 671px) {
+    #profilePanel .version-management-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+}
+
+#profileSaveStatus {
+  margin-right: auto;
+  font-size: 16px;
+  line-height: 24px;
+  color: #525f6b;
+}
+
+/* Filter expansion occupies only the left region; query actions never move. */
+#query #categoryField {
+  grid-column: 2/-1;
+}
+
+#query .advanced-filters {
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+#query .advanced-filters[hidden] {
+  display: none;
+}
+
+#query .query-expand {
+  position: relative;
+}
+
+#query .query-expand[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+#query .query-expand[data-active-count]:not([data-active-count=""]):after {
+  content: attr(data-active-count);
+  position: absolute;
+  right: 0;
+  top: 0;
+  color: #00884A;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+#query .query-expand:hover {
+  color: #006A3A;
+  background: transparent;
+  border-color: transparent;
+}
+
+/* Every application Tab uses 16px inner sides, no extra list gap, and one 48px target. */
+.status-tabs,
+.drawer-tabs,
+#designPanel .summary-tabs {
+  gap: 0;
+}
+
+@media (max-width: 671px) {
+    #query #categoryField {
+      grid-column: 2;
+    }
+    #query .advanced-filters {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+}
+
+#query .query-expand,
+#query .query-expand:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--action-primary);
+}
+
+#query .query-expand:active:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--action-hover);
+}
+
+#query .query-expand:disabled {
+  background: var(--action-disabled-surface);
+  border-color: var(--action-disabled-border);
+  color: var(--action-disabled-text);
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+/* Row actions are blue when available; disabled icons use their component state. */
+.flows .row-actions .icon-button:not(:disabled),
+#designPanel .reference-row-actions .icon-button:not(:disabled),
+#designPanel .recording-delete:not(:disabled) {
+  color: var(--action-primary);
+}

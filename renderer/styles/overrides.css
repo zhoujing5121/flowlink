@@ -1,0 +1,26 @@
+/* 跨域覆盖：按 5.1 走读约束必须后于各域加载的残留覆盖 */
+
+.summary-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  color: #00884A;
+}
+
+/* Sidebar identity and fixed lower information area. */
+.nav-collapse-icon {
+  display: none;
+}
+
+.service-picker-popup {
+  overflow: hidden;
+}
+
+.query-actions,
+.recording-actions,
+.drawer-footer,
+.reference-footer,
+.summary-dialog-actions,
+.action-confirm-buttons {
+  gap: var(--space-control);
+}
