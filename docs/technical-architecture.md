@@ -15,24 +15,25 @@ the Flow contract and the recording, element-resolution, and execution logic.
 The renderer is a UI client: it does not directly import Node.js or Electron APIs.
 
 ```text
-renderer/index.html + app.js + bridge.js
-            │ window.flowlink (preload)
-            ▼
+renderer/index.html  ── loads core/host/shared-ui + business-domain modules in
+      │                 declared order; entry renderer/boot.js
+      │ window.flowlink (preload, reached only through renderer/host/)
+      ▼
       IPC invoke/events
-            │
-            ▼
- src/main.ts ─── TaskStore (tasks.json)
+      │
+      ▼
+ electron/main.ts (assembly) ─── electron/tasks/task-store.ts (tasks.json)
       │
       ├── WebContentsView tabs ─── embedded Chromium
       │              │
-      │              └── CDP ── EngineBridge ── Playwright Page
+      │              └── CDP ── electron/browser/engine-bridge.ts ── Playwright Page
       │                                      │
-      ├── recorder ── capture client/script  │
-      ├── schema ─── validated Flow IR       │
-      ├── resolver ── element matching       │
-      ├── executor ── actions/report/artifacts
+      ├── engine/recorder ── capture client/script
+      ├── engine/schema ─── validated Flow IR
+      ├── engine/resolver ── element matching
+      ├── engine/executor ── actions/report/artifacts
       │
-      └── pi-agent worker ── Pi SDK sessions (on demand)
+      └── electron/ai/pi-agent-worker.ts ── Pi SDK sessions (on demand)
 ```
 
 ### Runtime ownership
@@ -52,34 +53,63 @@ renderer/index.html + app.js + bridge.js
 
 | Source | Responsibility |
 |---|---|
-| `src/main.ts` | Electron startup, native browser tabs, IPC, record/replay session lifecycle |
-| `src/preload.ts` | Typed-facing renderer bridge over `contextBridge` and `ipcRenderer` |
-| `src/store.ts` | Task profile and recording metadata persistence |
-| `src/engine-bridge.ts` | CDP connection and mapping native WebContents tabs to Playwright Pages |
-| `src/pi-agent.ts` | Pi worker lifecycle, settings/credential validation, `pi:*` IPC handlers |
-| `src/pi-agent-worker.ts` | Node worker thread hosting Pi SDK sessions with a restricted resource loader |
-| `renderer/index.html` | Static UI shells and `<template>` elements for repeated rows and per-flow recording workspaces; JavaScript fills these instead of authoring markup |
-| `renderer/app.js` | UI state, profile/recording workflows, Process editor (manual step editor and group rename/move/merge dialogs defined as `index.html` templates), AI advice pane, and template slot filling |
-| `renderer/bridge.js` | Connects the UI to preload IPC; loads persistent tasks and forwards live events |
+| `electron/main.ts` | Assembly only: startup, window, coordinators, IPC registration |
+| `electron/preload.ts` | Typed-facing renderer bridge over `contextBridge` and `ipcRenderer` |
+| `electron/ipc/channels.ts` | Channel name and event allow-list declarations |
+| `electron/ipc/register-<domain>.ts` | Per-domain IPC handlers (`register-tasks/recording/playback/flow/browser/reference/ai`) |
+| `electron/tasks/task-store.ts` | Task profile and recording metadata persistence |
+| `electron/browser/browser-tabs.ts` | Native `WebContentsView` tab lifecycle |
+| `electron/browser/engine-bridge.ts` | CDP connection and mapping native WebContents tabs to Playwright Pages |
+| `electron/recording/recording-coordinator.ts` | Recording session lifecycle |
+| `electron/playback/playback-coordinator.ts` | Replay session lifecycle, reference gate |
+| `electron/playback/ai-continue.ts` | Assisted AI-continue loop after failed Test runs |
+| `electron/flow/flow-repository.ts` | Flow file persistence |
+| `electron/reference/reference-persistence.ts` | Reference gate evaluation, attachment bytes, variable saves |
+| `electron/ai/pi-agent.ts` | Pi worker lifecycle, settings/credential validation, `pi:*` IPC handlers |
+| `electron/ai/pi-agent-worker.ts` | Node worker thread hosting Pi SDK sessions with a restricted resource loader |
+| `renderer/index.html` | Static UI shells and `<template>` elements for repeated rows and per-flow recording workspaces; JavaScript fills these instead of authoring markup; sole declaration of module/stylesheet load order |
+| `renderer/boot.js` | Renderer entry: initialization calls and top-level event bindings |
+| `renderer/core/` | `namespace.js` (UI namespace + `UI.require` load-time dependency validation), dom, state, events, format |
+| `renderer/host/` | The only code touching `window.flowlink`: `host-api`, `ipc`, `electron-host` |
+| `renderer/tasks/`, `renderer/workspace/`, `renderer/recording/` | Task list/profile drawer, workspace frame + tab registry, recording interactions + browser surface |
+| `renderer/panels/<tab>/` | One directory per workspace tab (process incl. `graph/` + `canvas/`, instruction, reference, metric, test, record) |
+| `renderer/ai/` | AI pane, mentions, generation, advice, quick actions, pending updates |
+| `renderer/shared-ui/` | notifications, dialogs, icons, step-editor (no business-domain dependencies) |
+| `renderer/styles/` | `app.css` (base), `overrides.css` (cross-domain overrides, loads last) |
 | `engine/schema/src/` | Flow types, Zod schemas, migration, validation, serialization |
 | `engine/recorder/src/` | Recording lifecycle, element facts, event coalescing, planning and expectations |
 | `engine/recorder/src/classify.ts` | Auth-URL classification on built-in patterns and the auto-navigation type set that becomes optional steps |
 | `engine/recorder/src/systems.ts` | URL-to-system identity resolution with optional hostname aliases |
 | `engine/recorder/src/flowforge-capture-schema.ts` | Zod contract for the FlowForge-compatible capture archive (`flowforge.recording.v1`) |
 | `engine/recorder/src/flowforge-archive.ts` | Converts raw capture plus Electron host events into the validated recording sidecar |
-| `engine/recorder/capture/capture.js` | Page-side event collector installed into captured pages |
+| `engine/recorder/capture/capture.js` | Page-side event collector installed into captured pages (handwritten, not generated) |
 | `engine/resolver/src/` | Candidate generation, fingerprints, scoring and frame-aware resolution |
 | `engine/resolver/src/url.ts` | URL re-basing (`baseUrl` origin replacement) shared by navigate steps and iframe `urlPattern` matching |
+| `engine/reference/src/` | Reference object catalog, labels, validation, file planning (pure functions, no engine deps) |
 | `engine/executor/src/` | Replay runner, actions, tabs, dialogs, downloads, verification, healing and artifacts |
 | `engine/executor/src/batch.ts` | Batch replay: one browser launch, one isolated context per CSV row (engine capability, not yet exposed in the desktop shell) |
-| `tests/flow-authoring.test.mjs` | `node --test` suite bundling engine modules with esbuild; covers schema migration and condition/planning contracts |
+| `tests/` | `node --test` suites under `architecture/` (boundary/export/IPC/renderer-structure contracts), `engine/`, `electron/`, `renderer/`; bundling helper in `helpers/bundle.mjs` |
 
-`build.mjs` bundles the TypeScript main process as ESM and preload as CJS.
+`build.mjs` bundles the TypeScript main process as ESM and preload as CJS, plus
+`pi-agent-worker.js`, the renderer vendor bundle (`dist/renderer-vendor.js/.css`),
+and the rrweb capture/replay assets (`dist/rrweb-inject.js`, `dist/rrweb-replay.css`).
 Electron, Playwright Core, Zod, the Pi coding-agent SDK, and undici remain
 external runtime dependencies. The capture script is a static engine resource
 and is located relative to the built main entry. `package.mjs` validates the
 packaged executable, `ffmpeg.dll`, and `resources/icon.ico` before creating
 the Windows ZIP.
+
+## 2b. Module boundaries and dependency directions
+
+The binding rules — three-layer split, per-domain directory alignment, what may
+import what, and which tests guard each boundary — live in
+[AGENTS.md](../AGENTS.md) (Directory map, Where to put a new module, Dependency
+directions). In short: `engine/` never imports `electron/` or `renderer/`;
+`electron/` may use `engine/` but never renderer scripts; the renderer reaches
+the main process only through `renderer/host/`; renderer business domains sit on
+top of `core` ← `host` and may use `shared-ui`, which depends on no business
+domain; cross-domain notifications go through `UI.core.events` or the workspace
+tab registry, never through another domain's internals.
 
 ## 3. Electron security and browser boundary
 
@@ -242,7 +272,7 @@ maintained in `<appPath>/config/prompts.json`; the file is loaded and
 validated by the main process, and a missing or invalid file fails Pi
 requests with an explicit error instead of silently degrading prompts.
 
-AI takeover (`src/ai-takeover.ts`) embeds `@browser_use/pi`, whose agent
+AI takeover (`electron/ai/ai-takeover.ts`) embeds `@browser_use/pi`, whose agent
 model is configured from the same Pi settings (provider/model from
 `pi-settings.json`, base URL from `models.json`, key from `pi-auth.json`)
 and whose REPL worker prefers a system Node ≥22.19 (`BROWSER_USE_NODE`),
@@ -470,11 +500,11 @@ stale recording from continuing against a fresh browser session.
 ## 11. AI assistance (Pi coding agent)
 
 FlowLink embeds the `@earendil-works/pi-coding-agent` SDK — it does not spawn
-the `pi` CLI. `src/pi-agent.ts` owns the worker lifecycle: it validates
+the `pi` CLI. `electron/ai/pi-agent.ts` owns the worker lifecycle: it validates
 settings and credential shape before every request, enforces a prompt-size
 limit (100,000 characters) and a request timeout clamped to [5 s, 600 s], and
 correlates renderer requests to worker responses by id. The worker
-(`src/pi-agent-worker.ts`) is spawned lazily on the first prompt, is
+(`electron/ai/pi-agent-worker.ts`) is spawned lazily on the first prompt, is
 `unref`'d while idle, is terminated on timeout, and is disposed at app quit.
 
 Inside the worker, an Undici `EnvHttpProxyAgent` is installed as the global
@@ -504,7 +534,7 @@ Renderer integration is advice-first. Four intervention points exist:
    recording is never overwritten, and invalid output is rejected at the
    persistence gate.
 
-### Generation pipeline (`src/ai-refine.ts`, IPC `pi:generateFlow`)
+### Generation pipeline (`electron/ai/ai-refine.ts`, IPC `pi:generateFlow`)
 
 Material generation runs entirely in the main process. The renderer sends only
 recording ids, an optional instruction, and plain-text conversation; `ai-refine.ts`
@@ -589,7 +619,7 @@ When modifying behavior, follow the ownership boundary above:
   in recorder planning/coalescing modules.
 - Keep element matching in the resolver; executor actions should consume its
   resolution APIs.
-- Add renderer-to-main operations through both `src/main.ts` and `src/preload.ts`;
+- Add renderer-to-main operations by declaring the channel in `electron/ipc/channels.ts`, registering the handler in the matching `electron/ipc/register-<domain>.ts`, exposing it through `electron/preload.ts`;
   never expose unrestricted IPC.
 - Keep native tab visibility, bounds, and tab-to-Page mappings synchronized in
   the main process and UI bridge.
@@ -605,7 +635,7 @@ npx tsc --noEmit
 npm test
 ```
 
-`npm test` runs `node --test`; `tests/flow-authoring.test.mjs` bundles the
+`npm test` runs `node --test`; `tests/engine/flow-authoring.test.mjs` bundles the
 schema IO, recorder planning, and executor step modules with esbuild into a
 temporary directory and asserts the migration, condition-branch, and prefix
 contracts without launching Electron.

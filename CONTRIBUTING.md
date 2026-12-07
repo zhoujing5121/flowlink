@@ -28,8 +28,8 @@ npm start
 npm run package
 ```
 
-`npm run lint` runs ESLint (including the JSDoc coverage budget; see the coding
-standard in `AGENTS.md`). `npm test` runs the Node test suite under `tests/`.
+`npm run lint` runs ESLint over the repo; the JSDoc rules are errors (see the
+coding standard in `AGENTS.md`). `npm test` runs the Node test suite under `tests/`.
 `npm run build` bundles the main and preload processes. Use `npx tsc --noEmit`
 only when checking source types outside the build.
 
@@ -48,7 +48,7 @@ only when checking source types outside the build.
 
 Follow the coding standard in [`AGENTS.md`](AGENTS.md) (编码规范 section): explanatory
 JSDoc on every named function/method, intent-revealing names, and typed JSDoc tags
-in `renderer/` JavaScript. ESLint enforces JSDoc presence with a coverage budget.
+in `renderer/` JavaScript. ESLint enforces JSDoc presence as errors.
 Additionally:
 
 - Use TypeScript strict-mode types; avoid `any`.

@@ -43,7 +43,10 @@ npm run dev
 构建会生成：
 
 - `dist/main.js` 和 `dist/main.js.map`
+- `dist/pi-agent-worker.js` 及其 map
 - `dist/preload.cjs` 和 `dist/preload.cjs.map`
+- `dist/renderer-vendor.js` / `dist/renderer-vendor.css`（渲染层 vendor 包）
+- `dist/rrweb-inject.js` 与 `dist/rrweb-replay.css`（录屏采集/回放）
 
 录制器从 `engine/recorder/capture/capture.js` 加载采集脚本。
 
@@ -83,15 +86,20 @@ npm run package
 ## 目录结构
 
 ```text
-src/                    Electron 主进程与 Preload 桥接
-renderer/               桌面界面与渲染进程 IPC 集成
+electron/               Electron 主进程（装配、IPC、各域协调器）与 Preload
+renderer/               桌面界面：命名空间 IIFE 模块，由 renderer/index.html 声明加载顺序，
+                        入口 renderer/boot.js；每个业务域目录自带同名样式表
 engine/
   schema/               Flow JSON Schema、迁移、解析与校验
-  recorder/             页面采集、事件合流、流程规划与登录态
+  recorder/             页面采集脚本、事件合流、流程规划与登录态
   resolver/             元素候选与 frame 解析
+  reference/            Reference 对象类型、校验与标签
   executor/             回放、自愈、产物、标签页、对话框与下载
-capture/                构建时复制的页面采集脚本
-release/                已有打包产物目录
+tests/                  Node 测试套件（engine、electron、renderer、架构契约）
+scripts/                启动器与维护工具（build.mjs / package.mjs 在仓库根目录）
+config/                 运行期配置（Pi 设置、提示词、模型、技能）
+resources/              打包图标
+release/                打包产物目录
 dist/                   生成的构建产物
 ```
 
@@ -129,7 +137,7 @@ artifacts\<flowId>\runs\<runId>\
 
 ## 当前状态
 
-仓库尚未提供项目自带的自动化测试脚本或 lint 脚本。当前主要校验方式是 esbuild 构建、TypeScript 编译器严格配置以及 Zod Flow 校验。改动完成后运行 `npm run build` 和 `npx tsc --noEmit`；引入测试框架后再补充针对性测试。
+校验已自动化：运行 `npm run build`、`npx tsc --noEmit`、`npm run lint`（ESLint，jsdoc 规则为 error）与 `npm test`（`tests/` 下的 Node 测试套件，含架构契约测试）。改动完成后跑全套，并为新的引擎行为补充针对性测试。
 
 ## Pi AI 助手（可选）
 

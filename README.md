@@ -43,7 +43,10 @@ Both commands run `scripts/start.mjs`, a plain Node launcher (build first, then 
 The build command generates:
 
 - `dist/main.js` and `dist/main.js.map`
+- `dist/pi-agent-worker.js` and its map
 - `dist/preload.cjs` and `dist/preload.cjs.map`
+- `dist/renderer-vendor.js` / `dist/renderer-vendor.css` (vendor bundle for the renderer)
+- `dist/rrweb-inject.js` and `dist/rrweb-replay.css` (screen-recording capture/replay)
 
 The recorder loads its capture script from `engine/recorder/capture/capture.js`.
 
@@ -81,15 +84,20 @@ Deleting a recording removes its Flow and recording artifacts. Deleting a task r
 ## Project layout
 
 ```text
-src/                    Electron main process and preload bridge
-renderer/               Desktop UI and renderer-side IPC integration
+electron/               Electron main process (assembly, IPC, domain coordinators) and preload
+renderer/               Desktop UI: namespace-IIFE modules loaded by renderer/index.html,
+                        entry renderer/boot.js; each domain directory carries its own stylesheet
 engine/
   schema/               Flow JSON schema, migration, parsing, and validation
-  recorder/             Capture, event coalescing, planning, and profile handling
+  recorder/             Capture script, event coalescing, planning, and profile handling
   resolver/             Element candidate and frame resolution
+  reference/            Reference object types, validation, and labels
   executor/             Replay, self-healing, artifacts, tabs, dialogs, and downloads
-capture/                Built capture script copied during build
-release/                Existing package output
+tests/                  Node test suite (engine, electron, renderer, architecture contracts)
+scripts/                Launcher and maintenance tools (build.mjs / package.mjs live at the root)
+config/                 Runtime configuration (Pi settings, prompts, models, skills)
+resources/              Packaging icons
+release/                Package output
 dist/                   Generated build output
 ```
 
@@ -128,7 +136,10 @@ artifacts\<flowId>\runs\<runId>\
 
 ## Status and scope
 
-The repository currently has no project-owned automated test suite or lint script. Validation is provided by the strict build, TypeScript compiler, and Zod flow validation. Before completing a change, run `npm run build` and `npx tsc --noEmit`, and add targeted tests when introducing a test runner.
+Validation is automated: run `npm run build`, `npx tsc --noEmit`, `npm run lint`
+(ESLint; the JSDoc rules are errors), and `npm test` (the Node test suite under
+`tests/`, including architecture-contract tests). Before completing a change,
+run the full suite and add targeted tests for new engine behavior.
 
 ## FlowForge recorder compatibility
 

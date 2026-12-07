@@ -13,8 +13,91 @@ Make precise, end-to-end changes while preserving the recorder/executor contract
 - For Flow changes, read `engine/schema/src/schema.ts` and `engine/schema/src/io.ts`.
 - For recording changes, start at `engine/recorder/src/record.ts`, `capture-client.ts`, and `types.ts`.
 - For replay changes, start at `engine/executor/src/run.ts`, `actions.ts`, and `verify.ts`.
-- For desktop integration, start at `electron/main.ts`, `electron/preload.ts`, and `renderer/bridge.js`.
+- For desktop integration, start at `electron/main.ts` (assembly only), `electron/ipc/register-*.ts`,
+  `electron/preload.ts`, and on the renderer side the entry `renderer/boot.js` plus its host bridge `renderer/host/`.
 - For task persistence, start at `electron/tasks/task-store.ts`.
+
+## Directory map
+
+```text
+flowlink/
+├─ engine/                      pure TS engine, zero Electron dependencies
+│  ├─ schema/src/               element / variable / step / flow / template / contract
+│  │                            + schema.ts (re-export barrel) + io.ts + index.ts
+│  ├─ reference/src/            reference object types, validation, labels
+│  ├─ resolver/src/             element resolution: candidates, fingerprint, scoring
+│  ├─ recorder/                 capture/capture.js (handwritten injection script) + src/
+│  └─ executor/src/             run loop, actions, verify, artifacts, self-heal
+├─ electron/                    Electron main process + preload
+│  ├─ main.ts                   assembly only
+│  ├─ preload.ts
+│  ├─ ipc/                      channels.ts + register-<domain>.ts handlers
+│  ├─ shell/  browser/  recording/  playback/  flow/  reference/  tasks/  ai/  rrweb/  infra/
+│  └─ build-entries/            browser-side build entries (renderer-vendor, rrweb-inject)
+├─ renderer/                    browser UI (no bundler, namespace-IIFE modules)
+│  ├─ index.html                the only page: static structure + <template>; declares the
+│  │                            load order of every module script and stylesheet
+│  ├─ boot.js                   renderer entry: init calls and top-level event bindings
+│  ├─ styles/                   app.css (base) + overrides.css (cross-domain, loads last)
+│  ├─ core/  host/  shared-ui/  assets/
+│  ├─ tasks/  workspace/  recording/  ai/          business domains, each with its own
+│  ├─ panels/                                      <domain>/<domain>.css stylesheet
+│  │  ├─ process/               panel + model + editing; graph/ (pure data derivation)
+│  │  │  └─ canvas/             canvas-api, scene, node-views, engines/x6.js
+│  │  ├─ instruction/  reference/  metric/  test/  record/
+│  └─ <domain>/<domain>.css     vendor css stays last in the <link> list
+├─ tests/                       helpers/ architecture/ engine/ electron/ renderer/
+├─ scripts/                     start.mjs, css-style-snapshot.mjs, …; build.mjs / package.mjs at root
+├─ config/                      runtime configuration (pi, models, prompts, skills)
+├─ resources/                   packaging icons
+├─ docs/                        documentation (management tree)
+└─ openspec/                    management tree, independent of the runtime
+```
+
+## Where to put a new module
+
+Answer three questions in order:
+
+1. **Where does it run?** Pure logic, no Electron/host capabilities → `engine/<domain>/`;
+   Electron main process → `electron/<domain>/`; browser UI → `renderer/<functional-area>/`.
+2. **Which functional domain?** Keep the domain name aligned across all three layers:
+
+   | Domain | `engine/` | `electron/` | `renderer/` |
+   |---|---|---|---|
+   | Flow contract & IR | `schema/` | `flow/` | `panels/process/`, `panels/instruction/` (editing UI) |
+   | Recording | `recorder/` | `recording/` | `recording/` |
+   | Replay (UI is the Test tab) | `executor/` | `playback/` | `panels/test/` |
+   | Element resolution | `resolver/` | — | — |
+   | Reference objects | `reference/` | `reference/` | `panels/reference/` |
+   | AI | — | `ai/` | `ai/` |
+   | Browser & desktop shell | — | `browser/`, `shell/`, `ipc/` | `host/`, `workspace/` |
+   | Tasks | — | `tasks/` | `tasks/` |
+   | Screen-recording replay | — | `rrweb/` | `panels/record/` |
+   | Infrastructure | — | `infra/` | `core/`, `shared-ui/` |
+
+3. **Only create a new directory when no existing domain fits**; a new top-level
+   directory must be registered in this directory map.
+
+Supplementary rules: a workspace tab → `renderer/panels/<tab>/`; a reusable pure UI
+control → `renderer/shared-ui/`; renderer infrastructure unrelated to business →
+`renderer/core/`; browser-side build entry points → `electron/build-entries/`.
+
+Example: adding voice input — main-process part in `electron/voice/`, UI part in
+`renderer/voice/`. Replacing the swimlane/canvas component — add an implementation
+under `renderer/panels/process/canvas/engines/` and switch the vendor entry; panel
+code stays untouched.
+
+## Dependency directions
+
+| Rule | Enforcement |
+|---|---|
+| `engine/` must not import `electron/` or `renderer/`; package deps only: schema → reference, resolver → schema, recorder → schema + reference, executor → schema + resolver, reference → none | `tests/architecture/engine-boundaries.test.mjs` |
+| `electron/` may depend on `engine/`; must not depend on renderer scripts (loaded only via `index.html`) | same test |
+| `window.flowlink` only inside `renderer/host/` | `tests/architecture/renderer-structure.test.mjs` |
+| `window.__flowlinkX6` only in `renderer/panels/process/canvas/engines/`; `window.__flowlinkDagre` only in `graph/layout.js` and canvas engines; `window.__flowlinkRrweb` only in `panels/record/` | same test |
+| Renderer dependency direction: `core` ← `host` ← business domains (`tasks`, `workspace`, `recording`, `panels/*`, `ai`); `shared-ui` usable by all business domains but depends on none | review + same test (`@requires` order) |
+| Business domains must not reference each other's internals — only `UI.core.events`, the workspace tab registry, or explicitly exported public APIs | review |
+| `index.html`'s script list is the single declaration of load order; every module resolves and validates its dependencies at load time | same test |
 
 ## OpenSpec workflow
 
@@ -27,7 +110,7 @@ spec through a change first. Workflow per change:
    code): create `openspec/changes/<name>/` with `proposal.md`,
    `specs/<capability>/spec.md` (delta), `design.md`, `tasks.md`. Proposals
    list out-of-scope and reference architecture docs instead of copying them.
-   `openspec validate --change <name>` must pass, then stop for user review.
+   `npx openspec validate <name> --type change` must pass, then stop for user review.
 2. **Apply** (execution session): implement `tasks.md` in order, checking off
    tasks; respect the invariants and implementation patterns in this file. The
    closing tasks are always `npm run build` + `npx tsc --noEmit`;
@@ -65,9 +148,17 @@ first line of the body.
 - Put browser-side event facts in `engine/recorder/src/capture-client.ts` and planning logic in the recorder modules.
 - Put element resolution in `engine/resolver/src/`; executor action execution should use resolver APIs rather than ad hoc locators.
 - Put replay artifact files through `ArtifactWriter`.
-- Add IPC channels in `electron/main.ts` and expose them only through `electron/preload.ts`.
-- Keep long-lived rendering state synchronized in `renderer/bridge.js`.
+- Define IPC channel names in `electron/ipc/channels.ts`, register handlers in `electron/ipc/register-<domain>.ts`,
+  and expose them only through `electron/preload.ts`; `electron/main.ts` is assembly only.
+- Renderer modules are namespace-IIFE files (`UI.<path>` per `renderer/core/namespace.js`); the module
+  list and its order live solely in `renderer/index.html`, load-time dependencies are declared with
+  `UI.require` and listed in each file header's `@requires`.
+- Renderer modules reach the main process only through `renderer/host/` (`UI.host`); cross-module
+  notifications go through `UI.core.events` (e.g. `workspace:rendered`), and the workspace tab
+  registry (`renderer/workspace/tabs.js`) is the extension point for summary-panel tabs.
 - Define UI structure in `renderer/index.html`, including `<template>` elements for repeated items (e.g. `recordingLayoutTemplate`); generate HTML from JavaScript only when the structure genuinely depends on runtime data — fill templates, do not author static markup in JS.
+- Domain styles live in `<domain>/<domain>.css`; base styles in `renderer/styles/app.css`; genuine
+  cross-domain overrides go in `renderer/styles/overrides.css` (loads last, before vendor css).
 
 ## 编码规范（JS/TS）
 
@@ -126,7 +217,7 @@ npx tsc --noEmit
 npm run lint
 ```
 
-When the work belongs to an OpenSpec change, `openspec validate --change <name>`
+When the work belongs to an OpenSpec change, `npx openspec validate <name> --type change`
 must also pass.
 
 Also run the smallest relevant manual scenario:
@@ -151,4 +242,5 @@ Update documentation when a public behavior or directory layout changes:
 Follow `docs/changelog-guide.md` for changelog entries. Do not create new
 `docs/plan-*.md` — future work is tracked as OpenSpec changes, and completed
 plans/investigations live in `docs/archive/`. Do not edit `.bak` files or
-generated `dist/`, `capture/capture.js`, or `release/` content as source.
+generated `dist/` or `release/` content as source. `engine/recorder/capture/capture.js`
+is a handwritten injection script, not a build artifact — edit it as source.

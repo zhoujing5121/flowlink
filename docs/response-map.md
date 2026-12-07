@@ -3,7 +3,21 @@
 > 本文按**用户操作**组织：每个操作给出「触发入口 → 渲染层函数 → IPC 通道 → 主进程处理器 → 引擎方法」的完整调用链，以及结果不符合预期时应该排查的位置。
 > 组件视角的架构说明见 `docs/architecture.md` 与 `docs/technical-architecture.md`；本文是操作视角的补充，粒度到函数与 IPC 通道。
 >
-> 标注约定：`src/main.ts:1362` 表示文件与行号（写作时基准，重构后以函数名检索为准）。
+> **路径与行号基准说明（2026-12 模块化重构后）**：本文的 `文件:行号` 定位引用与部分调用链路径写作时以重构前布局为基准（`src/` 单层主进程、`renderer/app.js` + `renderer/bridge.js` 单体渲染层）。行号保留原值，按函数名检索为准。旧路径 → 现模块映射：
+>
+> | 旧路径（本文行号基准） | 现位置 |
+> |---|---|
+> | `src/main.ts` | `electron/main.ts`（装配）+ `electron/ipc/register-<域>.ts`（IPC）+ `electron/<域>/`（协调器） |
+> | `src/preload.ts` | `electron/preload.ts` |
+> | `src/store.ts` | `electron/tasks/task-store.ts` |
+> | `src/engine-bridge.ts` | `electron/browser/engine-bridge.ts` |
+> | `src/pi-agent.ts` / `src/pi-agent-worker.ts` | `electron/ai/pi-agent.ts` / `electron/ai/pi-agent-worker.ts` |
+> | `src/ai-refine.ts` / `src/prompts.ts` | `electron/ai/ai-refine.ts`（管线）、`electron/ai/flow-generation.ts`、`electron/ai/prompts.ts` |
+> | `src/ai-takeover.ts` | `electron/ai/ai-takeover.ts`（接管会话），循环编排 `electron/playback/ai-continue.ts` |
+> | `src/reference-persistence.ts` | `electron/reference/reference-persistence.ts` |
+> | `renderer/app.js` | 拆入 `renderer/` 各业务域模块（`tasks/`、`workspace/`、`recording/`、`panels/*`、`ai/`、`shared-ui/`），入口 `renderer/boot.js` |
+> | `renderer/bridge.js` | 宿主桥 `renderer/host/`（`UI.host`）+ 各域事件订阅（`renderer/recording/`、`renderer/panels/test/`、`renderer/ai/`） |
+> | `renderer/flow-graph.js` | `renderer/panels/process/graph/`（`UI.panels.process.graph`：flatten / numbering / graph-model / swimlane-model / layout） |
 
 ---
 
@@ -32,12 +46,13 @@
 ┌────────────────────────── Electron 主窗口 ──────────────────────────┐
 │                                                                     │
 │  渲染进程（Chromium，加载 renderer/index.html）                       │
-│    ├─ renderer/app.js          UI 控制器 + 会话状态（演示模式原生版） │
-│    ├─ renderer/bridge.js       ★ Electron 模式覆盖层（IPC 替换 mock）│
-│    ├─ renderer/flow-graph.js   window.FlowGraph：展平/图模型/dagre   │
+│    ├─ renderer/index.html 按依赖顺序声明全部模块脚本；入口 boot.js    │
+│    ├─ renderer/core/     UI 命名空间 + UI.require 加载期依赖校验      │
+│    ├─ renderer/host/     ★ 唯一接触 window.flowlink 的代码（UI.host）│
+│    ├─ renderer/panels/process/graph/  纯数据推导（展平/图模型/布局）  │
 │    └─ dist/renderer-vendor.js  window.__flowlinkDagre（vendored）    │
 │                                                                     │
-│  preload（contextBridge，src/preload.ts）                            │
+│  preload（contextBridge，electron/preload.ts）                       │
 │    └─ window.flowlink.{tasks,processLandscape,recording,playback,   │
 │                        pi,flow,browser}.xxx + on(channel) 白名单    │
 │                                                                     │
@@ -47,14 +62,17 @@
 └─────────────────────────────────────────────────────────────────────┘
         │ IPC（ipcRenderer.invoke ↔ ipcMain.handle，事件反向 send）
 ┌───────┴─────────────────────────────────────────────────────────────┐
-│ 主进程（src/main.ts）                                               │
-│   ├─ TaskStore（src/store.ts）        tasks.json 原子读写            │
-│   ├─ EngineBridge（src/engine-bridge.ts） Playwright connectOverCDP  │
+│ 主进程（electron/main.ts 仅装配；域代码在 electron/<域>/）           │
+│   ├─ TaskStore（electron/tasks/task-store.ts）  tasks.json 原子读写  │
+│   ├─ IPC（electron/ipc/channels.ts + register-<域>.ts）             │
+│   ├─ EngineBridge（electron/browser/engine-bridge.ts）              │
+│   │    Playwright connectOverCDP                                    │
 │   │    ※ Electron 以 --remote-debugging-port=0 启动，端口写在        │
 │   │      userData/DevToolsActivePort，pageFor() 用 window 标记匹配   │
-│   ├─ Pi agent（src/pi-agent.ts + pi-agent-worker.ts，worker 线程）   │
-│   ├─ AI 细化（src/ai-refine.ts，无 Electron 依赖的纯管线）           │
-│   └─ AI 接管（src/ai-takeover.ts，@browser_use/pi 附着同一 CDP）     │
+│   ├─ Pi agent（electron/ai/pi-agent.ts + pi-agent-worker.ts）       │
+│   ├─ AI 细化（electron/ai/ai-refine.ts + flow-generation.ts）       │
+│   └─ AI 接管（electron/ai/ai-takeover.ts，循环 electron/playback/   │
+│      ai-continue.ts，@browser_use/pi 附着同一 CDP）                  │
 └───────┬─────────────────────────────────────────────────────────────┘
         │ Playwright CDP（引擎只拿 Page 对象）
 ┌───────┴─────────────────────────────────────────────────────────────┐
@@ -62,42 +80,58 @@
 │   ├─ recorder  事件采集→合流→成步→落 Flow（record.ts 编排）           │
 │   ├─ executor  回放内核：resolve→act→verify（run.ts 编排）           │
 │   ├─ resolver  元素解析阶梯 L1 语义→L2 指纹→L4 AI（默认不注入）       │
+│   ├─ reference Reference 对象目录/标签/校验（纯函数包）              │
 │   └─ schema    Zod Flow IR + 迁移 + 原子写（io.ts / schema.ts）      │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
 ### 1.2 必须先理解的三个机制
 
-1. **app.js 是"演示模式"，bridge.js 是"Electron 模式"。**
-   [app.js](../renderer/app.js) 自带一套 iframe 模拟浏览器 + postMessage 捕获的实现；在 Electron 里运行时 [bridge.js](../renderer/bridge.js)（IIFE，在 app.js 之后加载）会**直接覆盖**一批顶层函数：`saveProfile`、`validatedRecordingURL`、`navigateRecordingBrowser`、`loadRecordingFrame`（→ no-op）、`moveRecordingHistory`、`mountBrowserSurface`、`confirmWorkspaceAction`、`startBrowserRecording`、`finishBrowserRecording`、`captureBrowserAction`、`beginGroupRecording`、`resetTestBrowser`、`resetRecordingForNewSession`、`addBrowserPage`、`switchBrowserPage`、`closeBrowserPage`、`startRecordingMedia`、`stopRecordingMedia`、`requestRecordingSnapshot`（→ no-op）、`flowRowActionDisabled`、`closeDrawer`。
-   **排障第一课：看到 app.js 里某函数写的是 iframe 逻辑，先确认 bridge.js 是否覆盖了它。** 会话状态（`flowData`、`recordingSessions`、`profileDrafts`）两边共享，不是两套。
+1. **渲染层是命名空间 IIFE 模块，加载顺序唯一由 `renderer/index.html` 声明。**
+   每个模块文件 = 文件头 JSDoc + `"use strict"` + IIFE，挂载到 `UI.<路径>`（约定见
+   `renderer/core/namespace.js` 文件头）；加载期 `UI.require` 校验依赖与导出。
+   入口 [boot.js](../renderer/boot.js) 只做初始化调用与顶层事件绑定；业务代码在
+   `tasks/`、`workspace/`、`recording/`、`panels/<页签>/`、`ai/`、`shared-ui/`。
+   **排障第一课：找一个 UI 行为的实现，先从 `renderer/index.html` 的脚本清单与
+   模块目录名入手，不要按旧文档找 app.js / bridge.js（已删除）。**
 
 2. **原生浏览器视图的位置由渲染层"上报"。**
-   渲染层的 `#browserFrames` 只是个占位 div；bridge.js 的 `reportBrowserBounds()`（`renderer/bridge.js:371`）把它的屏幕矩形经 `browser:setBounds` 发给主进程，主进程把 WebContentsView 移动/缩放到该矩形（16ms 合并节流，`src/main.ts:880`）。布局变化靠 ResizeObserver + 窗口 resize + 渲染后 RAF 兜底重报（`renderer/bridge.js:1931`）。矩形有**几何去重缓存**（`lastBrowserBoundsKey`），隐藏时必须清缓存否则同尺寸恢复不上报（`hideNativeBrowser`，`renderer/bridge.js:365`）。
+   渲染层的 `#browserFrames` 只是个占位 div；浏览器界面模块（`renderer/recording/browser-session.js`）的 `reportBrowserBounds()` 把它的屏幕矩形经 `browser:setBounds` 发给主进程，主进程把 WebContentsView 移动/缩放到该矩形（16ms 合并节流，旧基准 `src/main.ts:880`）。布局变化靠 ResizeObserver + 窗口 resize + 渲染后 RAF 兜底重报。矩形有**几何去重缓存**（`lastBrowserBoundsKey`），隐藏时必须清缓存否则同尺寸恢复不上报（`hideNativeBrowser`，现位于 `renderer/recording/browser-session.js`）。
 
 3. **录制/回放事件全部是"主进程 push、渲染层订阅"。**
-   preload `on()` 只放行 15 个通道（`src/preload.ts:117`）：`recording:step/done/error/captureFrame`、`playback:step/done/error/userOperation/aiStep/aiDone`、`browser:urlChanged/loading/error/tabOpened`、`ai:autoRefine`。所有订阅集中在 bridge.js 第 7 节（`renderer/bridge.js:1505` 起）。
+   preload `on()` 只放行 15 个通道（旧基准 `src/preload.ts:117`）：`recording:step/done/error/captureFrame`、`playback:step/done/error/userOperation/aiStep/aiDone`、`browser:urlChanged/loading/error/tabOpened`、`ai:autoRefine`。订阅分散在各域模块：录制相关在 `renderer/recording/`，Test 编排在 `renderer/panels/test/`，AI 相关在 `renderer/ai/`——都经 `UI.host.on` 注册。
 
 ### 1.3 目录速查
 
 | 路径 | 职责 |
 |---|---|
-| `src/main.ts` | 主进程：窗口/浏览器视图/IPC/录制回放会话状态机 |
-| `src/preload.ts` | `window.flowlink` 窄 API |
-| `src/store.ts` | `TaskStore`：tasks.json 持久化 |
-| `src/engine-bridge.ts` | WebContentsView ↔ Playwright Page 映射（`pageFor`） |
-| `src/pi-agent.ts` / `pi-agent-worker.ts` | Pi SDK（worker 线程）：advice / 生成管线 / 预热 |
-| `src/ai-refine.ts` | 细化生成管线：投影 → Pi → $ref 再水化 → parseFlow 校验 |
-| `src/ai-takeover.ts` | browser-use 单步接管：AI 辅助循环中只执行程序回放失败的那一步 |
-| `src/prompts.ts` | `config/prompts.json` 模板加载校验（`{{key}}` 填充） |
-| `renderer/app.js` | UI 控制器、会话/草稿状态、各结果面板渲染 |
-| `renderer/bridge.js` | Electron 覆盖层 + 全部 IPC 事件订阅 |
-| `renderer/flow-graph.js` | `FlowGraph.flattenFlowSteps / buildGraph / layoutGraph` |
+| `electron/main.ts` | 主进程装配层：窗口/协调器/IPC 注册的组装点 |
+| `electron/preload.ts` | `window.flowlink` 窄 API |
+| `electron/ipc/channels.ts` | 通道名与事件白名单声明 |
+| `electron/ipc/register-<域>.ts` | 各域 IPC handler（tasks/recording/playback/flow/browser/reference/ai） |
+| `electron/tasks/task-store.ts` | `TaskStore`：tasks.json 持久化 |
+| `electron/browser/engine-bridge.ts` | WebContentsView ↔ Playwright Page 映射（`pageFor`） |
+| `electron/ai/pi-agent.ts` / `pi-agent-worker.ts` | Pi SDK（worker 线程）：advice / 生成管线 / 预热 |
+| `electron/ai/ai-refine.ts` + `flow-generation.ts` | 细化生成管线：投影 → Pi → $ref 再水化 → parseFlow 校验 |
+| `electron/ai/ai-takeover.ts` | browser-use 单步接管：AI 辅助循环中只执行程序回放失败的那一步（循环编排 `electron/playback/ai-continue.ts`） |
+| `electron/ai/prompts.ts` | `config/prompts.json` 模板加载校验（`{{key}}` 填充） |
+| `electron/reference/reference-persistence.ts` | Reference 门禁求值、附件字节、变量保存 |
+| `renderer/boot.js` | 渲染层入口：初始化调用与顶层事件绑定 |
+| `renderer/core/` | namespace（`UI` + `UI.require`）、dom、state、events、format |
+| `renderer/host/` | 唯一接触 `window.flowlink` 的代码（host-api / ipc / electron-host） |
+| `renderer/tasks/` | 任务列表、Profile 抽屉、Service Level 级联 |
+| `renderer/workspace/` | 工作区框架、页签注册表、布局、步骤格式 |
+| `renderer/recording/` | 录制交互、浏览器界面（bounds 上报）、分组重录、素材列表 |
+| `renderer/panels/process/`（含 `graph/` 纯推导、`canvas/` 画布引擎适配） | Process 页签：面板、模型、编辑、图与泳道 |
+| `renderer/panels/<instruction/reference/metric/test/record>/` | 其余页签面板（各目录含同名 `.css`） |
+| `renderer/ai/` | AI 面板、提及、生成、建议、快捷操作 |
+| `renderer/shared-ui/` | notifications、dialogs、icons、step-editor（不依赖业务域） |
 | `engine/recorder/src/` | `record.ts`（编排）、`coalesce.ts`（事件合流）、`classify.ts`（导航分类）、`element.ts`（候选/指纹）、`capture-client.ts`（页面采集）、`plan.ts`（规划纯函数）、`expect.ts`（期望推断） |
 | `engine/executor/src/` | `run.ts`（执行内核）、`actions.ts`（动作）、`verify.ts`（校验）、`settle.ts`（沉降）、`tabs.ts`（PageManager）、`dialogs.ts` / `downloads.ts` / `artifacts.ts` / `errors.ts`（错误码） |
 | `engine/resolver/src/` | `index.ts:resolve`、`l1.ts` / `fingerprint.ts` / `frames.ts` |
+| `engine/reference/src/` | Reference 对象目录、标签、校验、文件规划（纯函数，无引擎内依赖） |
 | `engine/schema/src/` | `schema.ts`（Zod IR）、`io.ts`（parse/迁移/原子写） |
-| `engine/recorder/capture/capture.js` | 注入页面的采集脚本（监听 DOM 事件，经 `__rrEmit` binding 上报） |
+| `engine/recorder/capture/capture.js` | 注入页面的采集脚本（监听 DOM 事件，经 `__rrEmit` binding 上报；手写源码非生成物） |
 
 ---
 
