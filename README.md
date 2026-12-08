@@ -60,10 +60,11 @@ npm run build
 npm run package
 ```
 
-The package script bundles the app with `electron-packager` and produces:
-
-- `release\FlowLink\` — the app folder; `FlowLink.exe` runs portably (no installer). App data lives under `%APPDATA%\flowlink\` (tasks, flows, artifacts, logs), never inside the app folder.
-- `release\FlowLink-Windows-x64.zip` — the distributable; extracting it yields the same `FlowLink\` folder.
+The package script bundles the app with `electron-packager` and produces a
+single distributable folder, `release\FlowLink\` — `FlowLink.exe` runs
+portably (no installer, no ZIP archive). App data lives under
+`%APPDATA%\flowlink\` (tasks, flows, artifacts, logs), never inside the app
+folder.
 
 ## Quick workflow
 

@@ -101,8 +101,9 @@ assets (whitelisted top-level entries; `node_modules` restricted to the
 production closure computed from `npm ls --omit=dev`; `engine/` reduced to the
 on-disk capture script), validates the packaged executable, the Electron
 runtime DLLs (including its bundled `ffmpeg.dll` media library), and the
-on-disk resources, then creates the Windows ZIP containing a single portable
-`FlowLink\` folder. App data at runtime lives under `%APPDATA%\flowlink\`.
+on-disk resources, leaving the portable `FlowLink\` folder as the sole
+distributable (no ZIP archive; re-runs clean up legacy zips). App data at
+runtime lives under `%APPDATA%\flowlink\`.
 
 ## 2b. Module boundaries and dependency directions
 

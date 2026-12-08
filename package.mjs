@@ -3,7 +3,9 @@
  *
  * 职责边界：
  *   - 依赖 `npm run build` 先行（package.json 的 package 脚本已串联），这里只做
- *     「electron-packager 程序化调用 → 目录定名 → 完整性校验 → ZIP 归档」；
+ *     「electron-packager 程序化调用 → 目录定名 → 完整性校验」；
+ *   - 分发形态就是 release/FlowLink 目录本身（用户明确不要 zip 压缩包），脚本会
+ *     清理历史版本残留的 zip，避免误以为仍在产出；
  *   - node_modules 不走 packager 的 prune（npm prune 在本仓库的 overrides/嵌套
  *     lock 结构下不可靠），改为按「生产闭包顶层白名单」机械过滤：白名单在打包时
  *     由 `npm ls --omit=dev` 只读计算，保证与 lockfile 同步；构建期已打进 dist/
@@ -25,7 +27,8 @@ import { packager } from '@electron/packager'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const outDir = join(here, 'release')
-const zipPath = join(outDir, 'FlowLink-Windows-x64.zip')
+// 历史版本曾把应用目录压成 zip 分发；现已不产出 zip，只负责清掉残留。
+const legacyZipPath = join(outDir, 'FlowLink-Windows-x64.zip')
 
 /**
  * 打包进应用包的顶层条目白名单（应用目录 resources/app/ 的第一层）。
@@ -212,7 +215,7 @@ const runtimePackages = await computeRuntimePackages()
 const rawAppDir = join(outDir, 'FlowLink-win32-x64')
 const appDir = join(outDir, 'FlowLink')
 rmSync(appDir, { recursive: true, force: true })
-rmSync(zipPath, { force: true })
+rmSync(legacyZipPath, { force: true })
 
 const packagedDirs = await packager({
 	dir: here,
@@ -256,20 +259,6 @@ assertExists(join(appRoot, 'node_modules', 'playwright-core', 'package.json'))
 
 /* 清理过滤器留下的空 scope 目录壳，避免分发包里出现空目录。 */
 const prunedEmptyDirs = pruneEmptyDirs(join(appRoot, 'node_modules'))
-
-/* ZIP 归档：内含单个 FlowLink/ 目录，解压即得绿色版应用目录。 */
-// 显式用 System32 的 bsdtar：GNU tar（如 MSYS 环境）会把 `E:\...zip` 的盘符
-// 解析成远程主机名（"Cannot connect to E"），按 PATH 找 tar 不可靠。
-const tarPath = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')
-const zipResult = spawnSync(tarPath, ['-a', '-c', '-f', zipPath, '-C', outDir, 'FlowLink'], {
-	cwd: here,
-	encoding: 'utf8',
-})
-if (zipResult.status !== 0) {
-	process.stderr.write(zipResult.stderr || zipResult.stdout || 'Failed to create the package archive.')
-	process.exit(zipResult.status || 1)
-}
-assertExists(zipPath)
 
 /**
  * 自底向上删除目录树里的空目录：scope 中间目录（如 @antv、@esbuild）在内容
@@ -330,4 +319,3 @@ function dirSize(dir) {
 
 console.log('  app dir : release\\FlowLink\\FlowLink.exe')
 console.log(`            ${countFiles(appDir)} files, ${(dirSize(appDir) / 1024 / 1024).toFixed(0)} MB, ${prunedEmptyDirs} empty dirs pruned`)
-console.log(`  package : release\\FlowLink-Windows-x64.zip (${(statSync(zipPath).size / 1024 / 1024).toFixed(1)} MB)`)
