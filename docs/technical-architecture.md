@@ -95,9 +95,14 @@ renderer/index.html  ── loads core/host/shared-ui + business-domain modules 
 and the rrweb capture/replay assets (`dist/rrweb-inject.js`, `dist/rrweb-replay.css`).
 Electron, Playwright Core, Zod, the Pi coding-agent SDK, and undici remain
 external runtime dependencies. The capture script is a static engine resource
-and is located relative to the built main entry. `package.mjs` validates the
-packaged executable, `ffmpeg.dll`, and `resources/icon.ico` before creating
-the Windows ZIP.
+and is located relative to the built main entry. `package.mjs` calls
+`electron-packager` programmatically, filters the app tree down to runtime
+assets (whitelisted top-level entries; `node_modules` restricted to the
+production closure computed from `npm ls --omit=dev`; `engine/` reduced to the
+on-disk capture script), validates the packaged executable, the Electron
+runtime DLLs (including its bundled `ffmpeg.dll` media library), and the
+on-disk resources, then creates the Windows ZIP containing a single portable
+`FlowLink\` folder. App data at runtime lives under `%APPDATA%\flowlink\`.
 
 ## 2b. Module boundaries and dependency directions
 

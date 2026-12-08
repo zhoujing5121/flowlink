@@ -60,12 +60,12 @@ npm run build
 npm run package
 ```
 
-打包脚本会使用 `electron-packager`，并生成：
+打包脚本会打包出：
 
-- `release\FlowLink-win32-x64\`
-- `release\FlowLink-Windows-x64.zip`
+- `release\FlowLink\` — 应用目录；`FlowLink.exe` 免安装直接运行。应用数据（任务、Flow、产物、日志）写在 `%APPDATA%\flowlink\`，不在应用目录里。
+- `release\FlowLink-Windows-x64.zip` — 分发包；解压即得同样的 `FlowLink\` 目录。
 
-打包脚本要求 Electron 包内包含 `ffmpeg.dll`；缺失时会停止打包归档。
+打包脚本会校验可执行体、Electron 运行时文件（含其自带的 `ffmpeg.dll` 媒体库）与运行期按磁盘读取的资源在位；缺失时停止打包。
 
 ## 快速使用
 
