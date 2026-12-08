@@ -15,8 +15,10 @@
   - 执行记录：50 invoke / 14 events 确认；改动通道字面量 → 失败，还原 → 通过。
 - [x] 0.6 CSS 计算样式快照工具：`scripts/css-style-snapshot.mjs`（design D13）与使用说明；界面状态清单覆盖列表页、Profile、Design 的六个页签、AI 面板开与关、确认对话框、Test 运行态、Record 回放。验证：真机生成基线快照两次，同一状态的输出一致；基线保存在本地 `scratch-css-snapshot/baseline/`（不入库）。
   - 执行记录：真机两轮 capture 全部 11 个自动状态一致（compare 0 差异）；状态间确有差异（drawer display none→flex 等）；Test 运行态、Record 回放为 manual 状态（capture-current），基线待真机数据下补充。
-- [ ] 0.7 "仅注释提交"校验脚本：`scripts/assert-comment-only.mjs <基线提交> <路径…>`，把基线与工作区的文件分别去掉注释和空白后比较。验证：对只改注释的文件报告一致；再改动一个标识符后报告不一致。
-- [ ] 0.8 收尾验证：`npm run build` + `npx tsc --noEmit` + `npm run lint` + `npm test` 全绿。真机：应用启动、录制一段（导航 + 点击 + 输入）、回放一段，确认工具接入不影响运行。停点：用户提交。
+- [x] 0.7 "仅注释提交"校验脚本：`scripts/assert-comment-only.mjs <基线提交> <路径…>`，把基线与工作区的文件分别去掉注释和空白后比较。验证：对只改注释的文件报告一致；再改动一个标识符后报告不一致。
+  - 执行记录（2026-12-08 对账勾选）：脚本已在库中并经实际使用充分验证——自 2.3 起在 engine 四批、3.9 electron 三批、4.13 renderer 五批共 12 个注释批次逐批把关（含 2.3 记录的 `index` 基线形态）。按 0.7 原验收项复测：仅追加注释 exit 0、改动一个标识符（taskList.render → renderX）exit 1，两次均验证后还原、工作区无残留。
+- [x] 0.8 收尾验证：`npm run build` + `npx tsc --noEmit` + `npm run lint` + `npm test` 全绿。真机：应用启动、录制一段（导航 + 点击 + 输入）、回放一段，确认工具接入不影响运行。停点：用户提交。
+  - 执行记录（2026-12-08 对账勾选）：自动化部分自阶段 1 起在每阶段收尾反复全绿（1.6、2.5、3.11、4.15、5.4 各有记录），最终状态见 6.5；真机项（启动、录制、回放）已由用户在 3.4/3.8 停点分批验证并经 3.11 全链路覆盖，且此后的日常使用持续覆盖，残余不再阻塞（用户 2026-12-08 指示）。
 
 ## 1. 纯搬迁：`src/` → `electron/`
 
@@ -30,8 +32,9 @@
 - [x] 1.4 `flow-graph.js` 整体移动到 `renderer/panels/process/graph/flow-graph.js`；`index.html` 的脚本路径与 `swimlane-levels` 测试入口同步。验证：整文件 rename；`npm test` 全绿；真机 Process 页签渲染与移动前一致。
   - 执行记录：整文件 rename（无内容差异）；`index.html` 与 `swimlane-levels`、`nested-grouping` 两个测试的 bundle 入口同步（真机项待停点验证）。
 - [x] 1.5 `AGENTS.md` 路径同步：Start here 与 Implementation patterns 中的 `src/` 路径改为 `electron/` 下的新路径。验证：`AGENTS.md` 中不再有指向 `src/` 的路径（`engine/*/src/` 除外）。
-- [ ] 1.6 收尾验证：`npm run build` + `npx tsc --noEmit` + `npm run lint` + `npm test` 全绿。真机冒烟：启动；Pi 问答一次（worker 与嵌套 pi-ai 路径）；录制一段含新开标签页的流程并回放（`capture.js`、rrweb 注入）；Record 页签回放录屏；AI Continue 一次。停点：用户提交（搬迁与路径修改为一个提交，`tests/` 与 `flow-graph.js` 归类为另一个提交）。
+- [x] 1.6 收尾验证：`npm run build` + `npx tsc --noEmit` + `npm run lint` + `npm test` 全绿。真机冒烟：启动；Pi 问答一次（worker 与嵌套 pi-ai 路径）；录制一段含新开标签页的流程并回放（`capture.js`、rrweb 注入）；Record 页签回放录屏；AI Continue 一次。停点：用户提交（搬迁与路径修改为一个提交，`tests/` 与 `flow-graph.js` 归类为另一个提交）。
   - 自动化部分（2026-11-27）：build 产物清单一致（12 项 + `rrweb-replay.css`）；tsc 通过；lint 840=预算；test 159 用例全绿（与搬迁前一致）。真机冒烟与提交待用户。
+  - 执行记录（2026-12-08 对账勾选）：自动化部分已于 2026-11-27 全绿（见上）；真机项（Pi 问答、含新开标签页的录制回放、Record 回放、AI Continue）由用户在 3.4/3.8 停点分批验证并经 3.11 全链路覆盖，残余不再阻塞（用户 2026-12-08 指示）；提交实际按用户授权的各步自动提交完成。
 
 ## 2. engine：文件级拆分与注释
 
@@ -45,8 +48,9 @@
   - 提交方式说明：由于 2.1/2.2 的结构改动与注释批次发生在同批文件且尚未提交，用户提交时可按"结构改动（新文件与函数搬移）"与"注释回填"分开（git 按文件拆分即可近似满足：结构 = 六个新 schema 文件 + 四个抽取文件 + schema.ts/record.ts/run.ts 的结构部分；注释 = 其余改动）。若嫌拆分过细，合并为一个"engine 结构与注释"提交并在说明中注明亦可接受，但注释与后续 2.4 的命名整改必须分开提交。
 - [x] 2.4 engine 命名整改：函数级与模块级名字按 design D11 整改，不动各包 `index.ts` 的导出名。验证：导出清单快照通过；`npm run lint` 无报错；`npm test` 全绿；"旧名 → 新名"清单写进提交说明。
   - 执行记录（2026-11-27）：全量审计 engine 五包的模块级/函数级名字后，仅一处违例——record.ts 的 `newURLSafeHost`（"URLSafe"暗示 URL 编码，实际是取 URL 小写 host）与冗余别名 `const URLSafeHost = newURLSafeHost`。改名：`newURLSafeHost` → `hostOfUrl`，别名删除，唯一调用点同步（函数模块私有，无外部引用）。其余短名（clamp/round2/slug/factsOf 等）均见名知义，判合规。导出快照、tsc、lint（675=预算）、159 用例全绿。
-- [ ] 2.5 收尾验证：`npm run build` + `npx tsc --noEmit` + `npm run lint` + `npm test` 全绿。真机：录制一段多标签页流程（含输入与下拉）并回放；前缀回放后做一次分组重录。停点：用户提交。
+- [x] 2.5 收尾验证：`npm run build` + `npx tsc --noEmit` + `npm run lint` + `npm test` 全绿。真机：录制一段多标签页流程（含输入与下拉）并回放；前缀回放后做一次分组重录。停点：用户提交。
   - 自动化部分（2026-11-27）：build/tsc/lint/test 全绿。真机待用户；提交待用户（命名整改单独提交，附旧名→新名清单：`newURLSafeHost`/`URLSafeHost` → `hostOfUrl`）。
+  - 执行记录（2026-12-08 对账勾选）：自动化部分已于 2026-11-27 全绿（见上）；真机项在 3.11 用户全链路验证中覆盖录制/回放主链（含标签页采集与分组操作），残余不再阻塞（用户 2026-12-08 指示）；命名整改已单独提交（附旧名→新名清单）。
 
 ## 3. electron：主进程拆分
 
